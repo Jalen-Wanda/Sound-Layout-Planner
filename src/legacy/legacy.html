@@ -1,0 +1,201 @@
+<header class="site-head">
+  <div class="brand-mark" aria-hidden="true">SP</div>
+  <div class="brand-copy">
+    <p class="eyebrow">LIVE AUDIO · SYSTEM DESIGN</p>
+    <h1>SoundPlan</h1>
+    <p class="intro">Design your PA, place every speaker and build a show-ready system plan.</p>
+  </div>
+  <div class="head-status"><span class="status-light"></span><span>Interactive venue model</span></div>
+</header>
+<div class="mode-bar" role="group" aria-label="Choose planning experience">
+  <div class="mode-copy"><p class="eyebrow">YOUR WORKFLOW</p><strong>How would you like to plan?</strong><span>Start simple, or open every professional control.</span></div>
+  <div class="mode-switch">
+    <button type="button" id="easyModeButton" aria-pressed="true"><span aria-hidden="true">✦</span> Easy mode</button>
+    <button type="button" id="advancedModeButton" aria-pressed="false">Advanced mode</button>
+  </div>
+</div>
+<main>
+<form id="form" novalidate>
+  <h2>Venue</h2>
+  <div class="pair">
+    <label>Width (m)<input id="width" type="number" min="3" max="80" value="15" step="0.5"></label>
+    <label>Depth (m)<input id="depth" type="number" min="3" max="120" value="25" step="0.5"></label>
+  </div>
+  <label>Setting<select id="outdoor"><option value="no">Indoor</option><option value="yes">Outdoor</option></select></label>
+  <label id="heightRow">Ceiling height (m)<input id="height" type="number" min="2.2" max="30" value="4.5" step="0.1"></label>
+  <label id="surfaceRow">Room surfaces<select id="surface"></select></label>
+  <div class="pair">
+    <label>Audience<input id="audience" type="number" min="1" max="20000" value="200"></label>
+    <label>Air temp (°C)<input id="temp" type="number" min="-10" max="45" value="22"></label>
+  </div>
+  <label class="check"><input id="seated" type="checkbox">Audience is seated</label>
+  <label>Event type<select id="event"></select></label>
+  <h2>Equipment</h2>
+  <label>Mains type<select id="mains"><option value="point">Point source on stands</option><option value="array">Flown line array</option></select></label>
+  <div id="arrayFields" hidden style="display:grid;gap:8px"><label>Array box<select id="arrayKey"></select></label><div class="pair"><label>Boxes per side<input id="boxes" type="number" min="2" max="24" step="1" value="8"></label><label>Top of array (m)<input id="hang" type="number" min="2.5" max="20" step="0.1" value="6"></label><label>Boxes per amp channel<input id="perChannel" type="number" min="1" max="4" step="1" value="2"></label><label>Box sensitivity (dB)<input id="a_sens" type="number" min="85" max="120" step="any"></label><label>Box power (W RMS)<input id="a_watts" type="number" min="50" max="3000" step="any"></label><label>Box impedance (Ω)<input id="a_ohms" type="number" min="4" max="32" step="any"></label><label>Horizontal (°)<input id="a_h" type="number" min="60" max="140" step="any"></label><label>Box height (m)<input id="a_boxH" type="number" min="0.1" max="0.8" step="any"></label><label>Max splay (°)<input id="a_maxSplay" type="number" min="1" max="15" step="any"></label><label>Box weight (kg)<input id="a_weight" type="number" min="3" max="120" step="any"></label></div></div>
+  <label id="topsLabel">Top speakers<select id="speakerKey"></select></label>
+  <div class="pair">
+    <label>Sensitivity (dB)<input id="sens" type="number" min="80" max="115"></label>
+    <label>Power (W RMS)<input id="watts" type="number" min="20" max="3000"></label>
+    <label>Impedance (Ω)<input id="ohms" type="number" min="4" max="16"></label>
+    <label>Coverage (°)<input id="h" type="number" min="30" max="160"></label>
+  </div>
+  <label>Subwoofers<select id="subKey"></select></label>
+  <label>Amplifier (passive speakers)<select id="ampKey"></select></label>
+  <label>Mixer<select id="mixerKey"></select></label>
+  <label class="check"><input id="cardioid" type="checkbox">Cardioid subs (less bass on stage)</label>
+  <h2>Stage</h2>
+  <div class="pair">
+    <label>Monitor mixes (aux sends)<input id="monitors" type="number" min="0" max="16" value="4"></label>
+    <label>Monitor cabinets to deploy<input id="monitorCabinets" type="number" min="0" max="32" value="4"></label>
+    <label>Backline behind mains (m)<input id="backline" type="number" min="0" max="15" step="0.5" value="3"></label>
+  </div>
+  <details><summary>Edit the input list</summary><div class="pair" id="counts" style="margin-top:8px"></div></details>
+</form>
+<aside id="easySetup" class="easy-setup" aria-labelledby="easySetupTitle">
+  <div class="easy-setup-heading">
+    <span class="easy-icon" aria-hidden="true">✦</span>
+    <div><p class="eyebrow">QUICK START</p><h2 id="easySetupTitle">Build your first PA plan</h2></div>
+  </div>
+  <p class="easy-lead">Tell us a little about your event. You do not need to know speaker wattage or amplifier settings. SoundPlan will create a sensible starter layout and explain what to do next.</p>
+  <div class="easy-fields">
+    <label>What are you planning?
+      <select id="easyEvent">
+        <option value="speech">Speech / presentation</option>
+        <option value="worship">Church / worship</option>
+        <option value="band">Live band</option>
+        <option value="dj">DJ / party</option>
+      </select>
+    </label>
+    <label>What kind of venue?
+      <select id="easySetting"><option value="no">Indoor venue</option><option value="yes">Outdoor venue</option></select>
+    </label>
+    <label>Approximate venue size
+      <select id="easyVenueSize">
+        <option value="10|15">Small room · 10 × 15 m</option>
+        <option value="15|25" selected>Medium hall · 15 × 25 m</option>
+        <option value="25|40">Large hall · 25 × 40 m</option>
+        <option value="40|60">Open space · 40 × 60 m</option>
+      </select>
+    </label>
+    <label>How many people?
+      <select id="easyAudience">
+        <option value="50">Up to 50</option>
+        <option value="100">About 100</option>
+        <option value="200" selected>About 200</option>
+        <option value="400">About 400</option>
+        <option value="800">About 800</option>
+        <option value="1500">About 1,500</option>
+      </select>
+    </label>
+  </div>
+  <button type="button" id="applyEasyPlan" class="easy-primary"><span>Build my plan</span><span aria-hidden="true">↗</span></button>
+  <p id="easyPlanNote" class="easy-note" role="status" aria-live="polite">You can change these choices at any time. Switch to Advanced mode for more detailed equipment and engineering controls.</p>
+  <div class="easy-result" aria-live="polite">
+    <p class="eyebrow">YOUR STARTER SETUP</p>
+    <div class="easy-result-row"><span class="easy-result-icon" aria-hidden="true">◫</span><div><strong id="easySpeakerSummary">Two main speakers</strong><span>Speaker layout</span></div></div>
+    <div class="easy-result-row"><span class="easy-result-icon" aria-hidden="true">◎</span><div><strong id="easySubSummary">Subwoofer recommendation</strong><span>Bass support</span></div></div>
+    <div class="easy-result-row"><span class="easy-result-icon" aria-hidden="true">▱</span><div><strong id="easyMonitorSummary">Monitor cabinets</strong><span>Stage monitoring</span></div></div>
+    <div class="easy-result-row"><span class="easy-result-icon" aria-hidden="true">✓</span><div><strong id="easyNextSummary">Ready for a sound check</strong><span>Next step</span></div></div>
+  </div>
+  <div class="easy-tip"><span aria-hidden="true">☼</span><div><p><strong>First time here?</strong> Start with the 3D view. You can rotate the venue, zoom in, and move speakers by dragging them.</p><button type="button" id="openInventory" class="easy-inventory-link">Add my equipment ↗</button></div></div>
+</aside>
+<div style="min-width:0">
+<p id="error" role="alert" class="tag bad" hidden></p>
+<div id="results">
+  <div id="summary"></div>
+  <div id="inventoryInlineStatus" class="inventory-inline-status" hidden></div>
+  <nav role="tablist"><button type="button" role="tab" data-tab="plan">Plan</button><button type="button" role="tab" data-tab="inventory">My equipment</button><button type="button" role="tab" data-tab="array" id="arrayTab" hidden>Line array</button><button type="button" role="tab" data-tab="timing">Timing</button><button type="button" role="tab" data-tab="mixer">Mixer</button><button type="button" role="tab" data-tab="cables">Cables and kit</button><button type="button" role="tab" data-tab="system">Amps and power</button><button type="button" role="tab" data-tab="help">Sound check</button></nav>
+<div class="panel" data-panel="plan">
+  <section class="venue-section">
+    <div class="venue-heading">
+      <div><p class="eyebrow">LIVE VENUE MODEL</p><h2>Venue overview</h2><p class="hint">Drag speakers to reposition them. Drag empty space to orbit; scroll to zoom.</p></div>
+      <div class="scene-tools" role="group" aria-label="Venue view options">
+        <button type="button" class="scene-choice" data-scene="3d" aria-pressed="true">3D view</button>
+        <button type="button" class="scene-choice" data-scene="2d" aria-pressed="false">2D plan</button>
+        <button type="button" id="coverageToggle" class="coverage-toggle" aria-pressed="true"><span class="toggle-dot"></span> Coverage</button>
+      </div>
+    </div>
+    <div class="project-toolbar" aria-label="Project actions">
+      <label class="project-name-label" for="projectName">PROJECT NAME</label>
+      <input id="projectName" type="text" maxlength="60" value="Untitled PA plan" aria-label="Project name">
+      <button type="button" id="saveProject">Save project</button>
+      <button type="button" id="resetSpeakers">Reset speaker positions</button>
+      <select id="savedProjects" aria-label="Saved projects"><option value="">Saved projects</option></select>
+      <button type="button" id="loadProject">Load</button>
+      <button type="button" id="deleteProject">Delete</button>
+      <span class="project-toolbar-divider" aria-hidden="true"></span>
+      <button type="button" id="exportProject">Export JSON</button>
+      <button type="button" id="importProject">Import JSON</button>
+      <input id="projectFile" type="file" accept="application/json,.json" hidden>
+      <button type="button" id="printProject">Print / PDF</button>
+      <span id="projectStatus" class="project-status" role="status" aria-live="polite">Saved locally in this browser</span>
+    </div>
+    <div class="scene-shell" id="sceneShell">
+      <div class="scene-glow" aria-hidden="true"></div>
+      <div class="scene-caption"><span class="scene-caption-dot"></span><span id="sceneCaption">ISOMETRIC · DRAG SPEAKERS TO MOVE</span></div>
+      <div id="plan3d" class="venue-scene" role="region" aria-label="Interactive 3D venue model. Drag to orbit, scroll to zoom."></div>
+      <div class="scene-foot"><span><b id="venueDimensions">15 × 25 m</b><small>VENUE FOOTPRINT</small></span><span><b id="sceneSpeakerCount">2</b><small>SPEAKER LOCATIONS</small></span><span><b id="sceneAudience">200</b><small>PEOPLE</small></span></div>
+    </div>
+    <div class="plan-2d-wrap" id="plan2dWrap" hidden><svg id="plan" role="img" aria-label="Top-down speaker placement plan"></svg></div>
+  </section>
+  <section class="easy-checks" id="easyChecks">
+    <div><p class="eyebrow">A SIMPLE PRE-SHOW CHECK</p><h2>Things to check before your event</h2><p class="hint">These are planning reminders based on the details you entered.</p></div>
+    <ul id="easyWarnings"></ul>
+    <p class="easy-safety-note">SoundPlan provides estimates. Always test the system at a safe level, listen across the audience area, and have a competent person verify power, rigging and equipment limits.</p>
+  </section>
+  <div id="advancedPlanDetails">
+    <section><h2>Things to check</h2><ul id="warnings"></ul></section>
+    <section><h2>Placement</h2><ul id="placement"></ul></section>
+  </div>
+</div>
+<div class="panel inventory-panel" data-panel="inventory" hidden>
+  <section class="inventory-intro">
+    <div class="inventory-intro-head">
+      <div><p class="eyebrow">YOUR GEAR LIBRARY</p><h2>My equipment</h2><p class="hint">Enter what you physically own or can bring to the event. Quantities are stored on this device and saved with each project.</p></div>
+      <span class="inventory-mark" aria-hidden="true">▦</span>
+    </div>
+    <label class="check inventory-enable"><input id="useInventory" type="checkbox"> Use my inventory to limit this plan</label>
+    <p class="inventory-explainer">When enabled, SoundPlan allocates only the listed equipment in the 2D and 3D layouts, compares stock against the recommended system, and highlights shortages. Leave it off to see an unrestricted recommendation. Easy mode will favour the model you have the most of; use Advanced mode to choose exact models and technical specifications.</p>
+  </section>
+  <div id="inventoryEditor" class="inventory-groups"></div>
+  <section class="inventory-summary-section">
+    <div class="inventory-summary-heading"><div><p class="eyebrow">LIVE AVAILABILITY CHECK</p><h2>Can your gear cover this plan?</h2></div><span id="inventoryStateBadge" class="inventory-state-badge">Not applied</span></div>
+    <p id="inventorySummaryNote" class="hint" role="status" aria-live="polite">Enter your quantities. Turn on inventory limits to compare your stock with the current plan.</p>
+    <div id="inventorySummary" class="inventory-summary-grid"></div>
+  </section>
+</div>
+<div class="panel" data-panel="array">
+  <section><h2>Side view</h2><svg id="side" role="img" aria-label="Side view of the line array aim"></svg><ul id="arrayFacts"></ul></section>
+  <section><h2>Angles per box (same on both sides)</h2><p class="hint">Box 1 is the top. Check the frame angle with an inclinometer once lifted.</p><div class="scroll"><table><thead><tr><th>Box</th><th>Below horizontal</th><th>Splay to next</th><th>Aims at</th><th>Amp channel</th></tr></thead><tbody id="splays"></tbody></table></div></section>
+  <section><h2>Estimated peak level by distance</h2><div class="scroll"><table><thead><tr><th>Distance</th><th>Level</th></tr></thead><tbody id="levels"></tbody></table></div><p class="hint">Estimate only. Confirm angles and coverage in the manufacturer's prediction software.</p></section>
+</div>
+<div class="panel" data-panel="timing">
+  <section><h2>Delay settings</h2><div class="scroll"><table><thead><tr><th>Zone</th><th>Speakers</th><th>Delay</th><th>As distance</th><th>Polarity</th></tr></thead><tbody id="delays"></tbody></table></div></section>
+  <section><h2>Latency and checking</h2><ul id="latency"></ul></section>
+  <section><h2>Effect timing</h2><label>Song tempo (BPM)<input id="bpm" type="number" min="40" max="240" value="100" style="max-width:120px"></label><ul id="fx" style="margin-top:8px"></ul></section>
+  <section id="modesBox"><h2>Room boom frequencies</h2><p class="hint">If these notes ring out, cut gently there.</p><div class="scroll"><table><thead><tr><th>Dimension</th><th>1st</th><th>2nd</th><th>3rd</th></tr></thead><tbody id="modes"></tbody></table></div></section>
+</div>
+<div class="panel" data-panel="mixer">
+  <section><h2>What this mixer can do for your event</h2><div class="scroll"><table><thead><tr><th>You need</th><th>Mixer has it</th><th>If not</th></tr></thead><tbody id="caps"></tbody></table></div></section>
+  <section><h2>Channel sheet</h2><div class="scroll"><table><thead><tr><th>Ch</th><th>Source</th><th>Via</th><th>High-pass</th><th>Phantom</th><th>Comp ratio, attack/release</th><th>Gate attack/release</th><th>EQ starting point</th></tr></thead><tbody id="channels"></tbody></table></div><p class="hint">Set compressor threshold for 3 to 6 dB of reduction on loud parts, and gate threshold just above the spill.</p></section>
+  <section><h2>Add your mixer</h2><form id="wizard" novalidate><div id="slides"></div><div class="row"><button type="button" id="back">Back</button><button type="button" id="next">Next</button><span id="wizardMsg" role="status"></span></div></form><div class="row"><button type="button" id="exportMixer">Copy selected mixer</button><button type="button" id="deleteMixer">Delete selected mixer</button></div><details id="shareBox" style="margin-top:8px"><summary>Share or import a mixer</summary><textarea id="share" aria-label="Mixer as text"></textarea><div class="row"><button type="button" id="importMixer">Import pasted mixer</button></div></details><p id="shareMsg" role="status"></p></section>
+</div>
+<div class="panel" data-panel="cables">
+  <section><h2>How many to pack</h2><div class="scroll"><table><thead><tr><th>Cable</th><th>Length</th><th>In use</th><th>Spare</th><th>Pack</th></tr></thead><tbody id="totals"></tbody></table></div></section>
+  <section><h2>Other kit</h2><div class="scroll"><table><thead><tr><th>Item</th><th>Quantity</th></tr></thead><tbody id="kit"></tbody></table></div></section>
+  <section><h2>Patch list</h2><div class="row" style="margin:0 0 8px"><button type="button" id="copyCables">Copy patch list</button><span id="copyMsg" role="status"></span></div><div class="scroll"><table><thead><tr><th>No.</th><th>Cable</th><th>Length</th><th>From</th><th>To</th></tr></thead><tbody id="patch"></tbody></table></div></section>
+  <section id="gaugeBox"><h2>Speaker cable thickness</h2><div class="scroll"><table><thead><tr><th>Speaker</th><th>Run</th><th>Size</th><th>Loss</th></tr></thead><tbody id="gauges"></tbody></table></div></section>
+</div>
+<div class="panel" data-panel="system">
+  <section><h2>Signal chain</h2><ol id="chain"></ol></section>
+  <section><h2>Amps, processing and power</h2><ul id="settings"></ul></section>
+</div>
+<div class="panel" data-panel="help">
+  <section><h2>Set-up and sound check</h2><ol id="startup"></ol></section>
+  <section><h2>Troubleshooting</h2><ul id="trouble"></ul></section>
+  <section><h2>Terms</h2><ul id="glossary"></ul></section>
+</div>
+</div>
+</div>
+</main>
