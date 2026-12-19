@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { DATA } from '../src/domain/data';
 import { Engine } from '../src/domain/engine';
 import { build as buildCables } from '../src/domain/cables';
-import { applyInventory, emptyInventory, normalizeInventory } from '../src/domain/inventory';
+import { applyInventory, emptyInventory, normalizeInventory, pooledStock } from '../src/domain/inventory';
 import type { PlanInput } from '../src/domain/types';
 
 const base = (overrides: Partial<PlanInput> = {}): PlanInput => ({
@@ -118,5 +118,20 @@ describe('SoundPlan equipment inventory', () => {
     const applied = applyInventory(input, recommended, inventory, selected, DATA);
     expect(applied.result.speakers).toHaveLength(recommended.speakers.length);
     expect(applied.result.inventory.enabled).toBe(false);
+  });
+
+  it('pools passive stock across sizes and never mixes it with powered stock', () => {
+    expect(pooledStock({ p12: 2, p15: 2, a12: 5 }, DATA.speakers, 'p12')).toBe(4);
+    expect(pooledStock({ p12: 2, p15: 2, a12: 5 }, DATA.speakers, 'a12')).toBe(5);
+    const input = base({ speaker: DATA.speakers.p15 });
+    const recommended = Engine.plan(input, DATA);
+    const inventory = emptyInventory(DATA, DATA.mixers);
+    inventory.enabled = true;
+    inventory.speakers.p12 = 2;
+    inventory.speakers.p15 = 2;
+    const applied = applyInventory(input, recommended, inventory, { ...selected, speaker: 'p15' }, DATA);
+    const metric = applied.result.inventory.metrics.find((item) => item.key === 'speakers')!;
+    expect(metric.available).toBe(4);
+    expect(metric.allocated).toBe(Math.min(4, metric.recommended));
   });
 });

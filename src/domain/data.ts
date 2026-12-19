@@ -4,22 +4,33 @@ import type { SoundData } from './types';
 export const DATA: SoundData = {
     // sens: dB SPL at 1 W / 1 m. watts: continuous (RMS) rating. h: horizontal coverage, degrees.
     speakers: {
-      p10:  { name: '10" passive top',  sens: 94, watts: 250, ohms: 8, h: 90, active: false },
-      p12:  { name: '12" passive top',  sens: 97, watts: 350, ohms: 8, h: 90, active: false },
-      p15:  { name: '15" passive top',  sens: 99, watts: 500, ohms: 8, h: 60, active: false },
-      a12:  { name: '12" powered top',  sens: 97, watts: 500, ohms: 8, h: 90, active: true }
+      p8:   { name: '8" passive top',   size: 8,  sens: 92, watts: 150, ohms: 8, h: 100, active: false },
+      a8:   { name: '8" powered top',   size: 8,  sens: 92, watts: 250, ohms: 8, h: 100, active: true },
+      p10:  { name: '10" passive top',  size: 10, sens: 94, watts: 250, ohms: 8, h: 90, active: false },
+      a10:  { name: '10" powered top',  size: 10, sens: 94, watts: 400, ohms: 8, h: 90, active: true },
+      p12:  { name: '12" passive top',  size: 12, sens: 97, watts: 350, ohms: 8, h: 90, active: false },
+      a12:  { name: '12" powered top',  size: 12, sens: 97, watts: 500, ohms: 8, h: 90, active: true },
+      p15:  { name: '15" passive top',  size: 15, sens: 99, watts: 500, ohms: 8, h: 60, active: false },
+      a15:  { name: '15" powered top',  size: 15, sens: 99, watts: 700, ohms: 8, h: 60, active: true }
     },
     // Line array boxes. boxH: cabinet height (m). maxSplay: degrees between boxes. weight: kg.
     arrays: {
       la6:  { name: 'Compact 2 x 6.5" element', sens: 98,  watts: 250, ohms: 16, h: 100, boxH: 0.22, maxSplay: 10, weight: 14, active: false },
       la8:  { name: 'Medium 2 x 8" element',    sens: 100, watts: 450, ohms: 16, h: 90,  boxH: 0.27, maxSplay: 10, weight: 24, active: false },
       la10: { name: 'Large 2 x 10" element',    sens: 102, watts: 700, ohms: 16, h: 90,  boxH: 0.34, maxSplay: 8,  weight: 40, active: false },
-      aa8:  { name: 'Powered 2 x 8" element',   sens: 100, watts: 500, ohms: 16, h: 90,  boxH: 0.28, maxSplay: 10, weight: 27, active: true }
+      aa6:  { name: 'Powered compact 2 x 6.5" element', sens: 98, watts: 300, ohms: 16, h: 100, boxH: 0.23, maxSplay: 10, weight: 16, active: true },
+      aa8:  { name: 'Powered 2 x 8" element',   sens: 100, watts: 500, ohms: 16, h: 90,  boxH: 0.28, maxSplay: 10, weight: 27, active: true },
+      aa10: { name: 'Powered large 2 x 10" element', sens: 102, watts: 800, ohms: 16, h: 90, boxH: 0.35, maxSplay: 8, weight: 43, active: true }
     },
     subs: {
-      s15: { name: '15" passive sub', sens: 95, watts: 500, ohms: 8, active: false },
-      s18: { name: '18" passive sub', sens: 98, watts: 800, ohms: 8, active: false },
-      a18: { name: '18" powered sub', sens: 98, watts: 800, ohms: 8, active: true }
+      s12: { name: '12" passive sub', size: 12, sens: 93, watts: 400, ohms: 8, active: false },
+      a12: { name: '12" powered sub', size: 12, sens: 93, watts: 600, ohms: 8, active: true },
+      s15: { name: '15" passive sub', size: 15, sens: 95, watts: 500, ohms: 8, active: false },
+      a15: { name: '15" powered sub', size: 15, sens: 95, watts: 700, ohms: 8, active: true },
+      s18: { name: '18" passive sub', size: 18, sens: 98, watts: 800, ohms: 8, active: false },
+      a18: { name: '18" powered sub', size: 18, sens: 98, watts: 800, ohms: 8, active: true },
+      s21: { name: '21" passive sub', size: 21, sens: 99, watts: 1200, ohms: 8, active: false },
+      a21: { name: '21" powered sub', size: 21, sens: 99, watts: 1500, ohms: 8, active: true }
     },
     // w8 / w4: watts per channel into 8 and 4 ohms. gain: voltage gain in dB.
     amps: {

@@ -75,48 +75,100 @@ function addBox(
   return mesh;
 }
 
+const COVERAGE_LIFT = 0.17;
+
+/**
+ * Flat, translucent coverage shape just above the floor: an outer fill, a
+ * brighter core near the speaker and a solid outline. `radiusAt` returns the
+ * reach for each angle, so the same drawing serves wedges, circles and cardioids.
+ */
+function coverageShape(
+  originX: number,
+  originZ: number,
+  from: number,
+  to: number,
+  radiusAt: (angle: number) => number,
+  color: THREE.ColorRepresentation,
+  opacity: { fill: number; core: number },
+  fanFromOrigin: boolean,
+): THREE.Group {
+  const segments = 64;
+  const point = (angle: number, scale: number, lift: number) =>
+    new THREE.Vector3(originX + Math.cos(angle) * radiusAt(angle) * scale, lift, originZ + Math.sin(angle) * radiusAt(angle) * scale);
+  const slice = (scale: number, alpha: number, order: number): THREE.Mesh => {
+    const vertices: number[] = [originX, COVERAGE_LIFT, originZ];
+    const indices: number[] = [];
+    for (let step = 0; step <= segments; step += 1) {
+      const p = point(from + ((to - from) * step) / segments, scale, COVERAGE_LIFT);
+      vertices.push(p.x, p.y, p.z);
+    }
+    for (let step = 1; step <= segments; step += 1) indices.push(0, step, step + 1);
+    const geometry = new THREE.BufferGeometry();
+    geometry.setAttribute('position', new THREE.Float32BufferAttribute(vertices, 3));
+    geometry.setIndex(indices);
+    geometry.computeVertexNormals();
+    const mesh = new THREE.Mesh(
+      geometry,
+      new THREE.MeshBasicMaterial({
+        color,
+        transparent: true,
+        opacity: alpha,
+        side: THREE.DoubleSide,
+        depthWrite: false,
+        polygonOffset: true,
+        polygonOffsetFactor: -order,
+        polygonOffsetUnits: -order,
+      }),
+    );
+    mesh.renderOrder = order;
+    return mesh;
+  };
+
+  const group = new THREE.Group();
+  group.add(slice(1, opacity.fill, 2), slice(0.55, opacity.core, 3));
+  const outline: THREE.Vector3[] = fanFromOrigin ? [new THREE.Vector3(originX, COVERAGE_LIFT + 0.01, originZ)] : [];
+  for (let step = 0; step <= segments; step += 1) {
+    outline.push(point(from + ((to - from) * step) / segments, 1, COVERAGE_LIFT + 0.01));
+  }
+  const edge = new THREE.LineLoop(
+    new THREE.BufferGeometry().setFromPoints(outline),
+    new THREE.LineBasicMaterial({ color, transparent: true, opacity: 0.95, depthWrite: false }),
+  );
+  edge.renderOrder = 4;
+  group.add(edge);
+  group.userData.coverage = true;
+  return group;
+}
+
 function createCoverage(
   speaker: SpeakerPlacement,
   input: PlanInput,
   color: THREE.ColorRepresentation,
-): THREE.Mesh | null {
-  if (speaker.type === 'sub') return null;
+): THREE.Group | null {
+  const originX = speaker.x - input.width / 2;
+  const originZ = speaker.y;
+
+  if (speaker.type === 'sub') {
+    // Low frequencies spread widely. A normal sub is drawn as a soft circle; a
+    // cardioid sub pushes forward (toward the audience) and cancels behind.
+    // Both are approximate pictures of the pattern, not measured acoustics.
+    // Sized to stay inside the room: the circle fits the width, the cardioid
+    // lobe reaches toward the back of the audience.
+    const circle = Math.max(3, Math.min(input.width * 0.45, input.depth * 0.4, 9));
+    const reach = Math.max(5, Math.min(input.depth * 0.8, 14));
+    const forward = Math.PI / 2;
+    const radiusAt = input.cardioid
+      ? (angle: number) => (reach * (1 + Math.cos(angle - forward))) / 2
+      : () => circle;
+    return coverageShape(originX, originZ, 0, Math.PI * 2, radiusAt, color, { fill: 0.26, core: 0.18 }, false);
+  }
+
   const aimX = speaker.aimX ?? speaker.x;
   const aimY = speaker.aimY ?? speaker.y + input.depth * 0.45;
   const baseAngle = Math.atan2(aimY - speaker.y, aimX - speaker.x);
   const halfAngle = ((input.array?.box.h ?? input.speaker.h) / 2) * (Math.PI / 180);
   const radius = Math.min(input.depth * 1.15, Math.max(4, Math.hypot(aimX - speaker.x, aimY - speaker.y) * 1.32));
-  const segments = 32;
-  const vertices: number[] = [];
-  const indices: number[] = [];
-  const originX = speaker.x - input.width / 2;
-  const originZ = speaker.y;
-
-  vertices.push(originX, 0.13, originZ);
-  for (let step = 0; step <= segments; step += 1) {
-    const angle = baseAngle - halfAngle + (2 * halfAngle * step) / segments;
-    vertices.push(originX + Math.cos(angle) * radius, 0.13, originZ + Math.sin(angle) * radius);
-  }
-  for (let step = 1; step <= segments; step += 1) {
-    indices.push(0, step, step + 1);
-  }
-
-  const geometry = new THREE.BufferGeometry();
-  geometry.setAttribute('position', new THREE.Float32BufferAttribute(vertices, 3));
-  geometry.setIndex(indices);
-  geometry.computeVertexNormals();
-  const shade = new THREE.Mesh(
-    geometry,
-    new THREE.MeshBasicMaterial({
-      color,
-      transparent: true,
-      opacity: 0.16,
-      side: THREE.DoubleSide,
-      depthWrite: false,
-    }),
-  );
-  shade.userData.coverage = true;
-  return shade;
+  return coverageShape(originX, originZ, baseAngle - halfAngle, baseAngle + halfAngle, () => radius, color, { fill: 0.34, core: 0.22 }, true);
 }
 
 function createSpeaker(
@@ -305,11 +357,19 @@ function buildVenue(
   }
 
   // Coverage sectors are approximate visualisations of horizontal speaker coverage.
+  const subs = result.speakers.filter((speaker) => speaker.type === 'sub');
+  let subDrawn = false;
   result.speakers.forEach((speaker) => {
+    // Subs sit together, so one shape at their centre shows the group's spread.
+    if (speaker.type === 'sub') {
+      if (subDrawn) return;
+      subDrawn = true;
+      speaker = { ...speaker, x: subs.reduce((sum, item) => sum + item.x, 0) / subs.length };
+    }
     const shade = createCoverage(
       speaker,
       input,
-      speaker.type === 'delay' ? PALETTE.violet : speaker.type === 'fill' ? PALETTE.sage : PALETTE.brass,
+      speaker.type === 'sub' ? '#4a2410' : speaker.type === 'delay' ? '#d6247f' : speaker.type === 'fill' ? '#ff8cc6' : '#ff3d9a',
     );
     if (shade) target.add(shade);
   });
@@ -530,16 +590,30 @@ export function VenueScene({ onReady }: VenueSceneProps) {
     };
     const clock = new THREE.Clock();
 
+    let lastFrameKey = '';
+    const frameCamera = (input: PlanInput) => {
+      const maxDimension = Math.max(input.width, input.depth);
+      camera.position.set(maxDimension * 0.9, maxDimension * 0.82, maxDimension * 1.08);
+      controls.target.set(0, Math.max(1.2, input.height * 0.12), input.depth * 0.47);
+      controls.update();
+    };
+    const handleResetView = () => {
+      if (currentUpdate) frameCamera(currentUpdate.input);
+    };
     const handleUpdate = (event: Event) => {
       const update = (event as CustomEvent<SceneUpdate>).detail;
       if (!update?.input || !update?.result) return;
       currentUpdate = update;
       buildVenue(model, update.input, update.result, animated);
       model.traverse(object => { if (object.userData.coverage) object.visible = showCoverage; });
-      const maxDimension = Math.max(update.input.width, update.input.depth);
-      camera.position.set(maxDimension * 0.9, maxDimension * 0.82, maxDimension * 1.08);
-      controls.target.set(0, Math.max(1.2, update.input.height * 0.12), update.input.depth * 0.47);
-      controls.update();
+      // Reframe only on first load, when the venue footprint changes, or when the
+      // user presses "Reset view". Ordinary edits (moving a speaker, adding gear,
+      // changing a count) must keep the user's current orbit and zoom.
+      const frameKey = `${update.input.width}x${update.input.depth}x${update.input.height}`;
+      if (!hasModel || frameKey !== lastFrameKey) {
+        frameCamera(update.input);
+        lastFrameKey = frameKey;
+      }
       hasModel = true;
     };
     const handleCoverage = (event: Event) => {
@@ -550,6 +624,7 @@ export function VenueScene({ onReady }: VenueSceneProps) {
     };
     window.addEventListener('soundplan:scene-update', handleUpdate);
     window.addEventListener('soundplan:coverage', handleCoverage);
+    window.addEventListener('soundplan:reset-view', handleResetView);
     renderer.domElement.style.cursor = 'grab';
     renderer.domElement.style.touchAction = 'none';
     renderer.domElement.addEventListener('pointerdown', handlePointerDown, true);
@@ -572,7 +647,7 @@ export function VenueScene({ onReady }: VenueSceneProps) {
       const elapsed = clock.getElapsedTime();
       if (!reduceMotion) {
         animated.forEach((item) => {
-          item.group.position.y = item.baseY + Math.sin(elapsed * 1.4 + item.phase) * 0.045;
+          item.group.position.y = item.baseY;
           if (item.ring) {
             const pulse = 0.9 + (Math.sin(elapsed * 2.1 + item.phase) + 1) * 0.11;
             item.ring.scale.setScalar(pulse);
@@ -607,6 +682,7 @@ export function VenueScene({ onReady }: VenueSceneProps) {
       resizeObserver.disconnect();
       window.removeEventListener('soundplan:scene-update', handleUpdate);
       window.removeEventListener('soundplan:coverage', handleCoverage);
+      window.removeEventListener('soundplan:reset-view', handleResetView);
       renderer.domElement.removeEventListener('pointerdown', handlePointerDown, true);
       renderer.domElement.removeEventListener('pointermove', handlePointerMove);
       renderer.domElement.removeEventListener('pointerup', finishSpeakerDrag, true);
