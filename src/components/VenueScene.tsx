@@ -75,29 +75,32 @@ function addBox(
   return mesh;
 }
 
-function createCoverage(
-  speaker: SpeakerPlacement,
-  input: PlanInput,
-  color: THREE.ColorRepresentation,
-): THREE.Group | null {
-  if (speaker.type === 'sub') return null;
-  const aimX = speaker.aimX ?? speaker.x;
-  const aimY = speaker.aimY ?? speaker.y + input.depth * 0.45;
-  const baseAngle = Math.atan2(aimY - speaker.y, aimX - speaker.x);
-  const halfAngle = ((input.array?.box.h ?? input.speaker.h) / 2) * (Math.PI / 180);
-  const radius = Math.min(input.depth * 1.15, Math.max(4, Math.hypot(aimX - speaker.x, aimY - speaker.y) * 1.32));
-  const segments = 40;
-  const originX = speaker.x - input.width / 2;
-  const originZ = speaker.y;
-  const lift = 0.17;
+const COVERAGE_LIFT = 0.17;
 
-  // A pie slice of the given radius, flat just above the floor.
-  const slice = (sliceRadius: number, opacity: number, order: number): THREE.Mesh => {
-    const vertices: number[] = [originX, lift, originZ];
+/**
+ * Flat, translucent coverage shape just above the floor: an outer fill, a
+ * brighter core near the speaker and a solid outline. `radiusAt` returns the
+ * reach for each angle, so the same drawing serves wedges, circles and cardioids.
+ */
+function coverageShape(
+  originX: number,
+  originZ: number,
+  from: number,
+  to: number,
+  radiusAt: (angle: number) => number,
+  color: THREE.ColorRepresentation,
+  opacity: { fill: number; core: number },
+  fanFromOrigin: boolean,
+): THREE.Group {
+  const segments = 64;
+  const point = (angle: number, scale: number, lift: number) =>
+    new THREE.Vector3(originX + Math.cos(angle) * radiusAt(angle) * scale, lift, originZ + Math.sin(angle) * radiusAt(angle) * scale);
+  const slice = (scale: number, alpha: number, order: number): THREE.Mesh => {
+    const vertices: number[] = [originX, COVERAGE_LIFT, originZ];
     const indices: number[] = [];
     for (let step = 0; step <= segments; step += 1) {
-      const angle = baseAngle - halfAngle + (2 * halfAngle * step) / segments;
-      vertices.push(originX + Math.cos(angle) * sliceRadius, lift, originZ + Math.sin(angle) * sliceRadius);
+      const p = point(from + ((to - from) * step) / segments, scale, COVERAGE_LIFT);
+      vertices.push(p.x, p.y, p.z);
     }
     for (let step = 1; step <= segments; step += 1) indices.push(0, step, step + 1);
     const geometry = new THREE.BufferGeometry();
@@ -109,7 +112,7 @@ function createCoverage(
       new THREE.MeshBasicMaterial({
         color,
         transparent: true,
-        opacity,
+        opacity: alpha,
         side: THREE.DoubleSide,
         depthWrite: false,
         polygonOffset: true,
@@ -121,15 +124,11 @@ function createCoverage(
     return mesh;
   };
 
-  // Outer fill plus a brighter core near the speaker, where the sound is strongest.
   const group = new THREE.Group();
-  group.add(slice(radius, 0.34, 2), slice(radius * 0.55, 0.22, 3));
-
-  // A solid outline makes the edge of the coverage readable from any angle.
-  const outline: THREE.Vector3[] = [new THREE.Vector3(originX, lift + 0.01, originZ)];
+  group.add(slice(1, opacity.fill, 2), slice(0.55, opacity.core, 3));
+  const outline: THREE.Vector3[] = fanFromOrigin ? [new THREE.Vector3(originX, COVERAGE_LIFT + 0.01, originZ)] : [];
   for (let step = 0; step <= segments; step += 1) {
-    const angle = baseAngle - halfAngle + (2 * halfAngle * step) / segments;
-    outline.push(new THREE.Vector3(originX + Math.cos(angle) * radius, lift + 0.01, originZ + Math.sin(angle) * radius));
+    outline.push(point(from + ((to - from) * step) / segments, 1, COVERAGE_LIFT + 0.01));
   }
   const edge = new THREE.LineLoop(
     new THREE.BufferGeometry().setFromPoints(outline),
@@ -139,6 +138,37 @@ function createCoverage(
   group.add(edge);
   group.userData.coverage = true;
   return group;
+}
+
+function createCoverage(
+  speaker: SpeakerPlacement,
+  input: PlanInput,
+  color: THREE.ColorRepresentation,
+): THREE.Group | null {
+  const originX = speaker.x - input.width / 2;
+  const originZ = speaker.y;
+
+  if (speaker.type === 'sub') {
+    // Low frequencies spread widely. A normal sub is drawn as a soft circle; a
+    // cardioid sub pushes forward (toward the audience) and cancels behind.
+    // Both are approximate pictures of the pattern, not measured acoustics.
+    // Sized to stay inside the room: the circle fits the width, the cardioid
+    // lobe reaches toward the back of the audience.
+    const circle = Math.max(3, Math.min(input.width * 0.45, input.depth * 0.4, 9));
+    const reach = Math.max(5, Math.min(input.depth * 0.8, 14));
+    const forward = Math.PI / 2;
+    const radiusAt = input.cardioid
+      ? (angle: number) => (reach * (1 + Math.cos(angle - forward))) / 2
+      : () => circle;
+    return coverageShape(originX, originZ, 0, Math.PI * 2, radiusAt, color, { fill: 0.26, core: 0.18 }, false);
+  }
+
+  const aimX = speaker.aimX ?? speaker.x;
+  const aimY = speaker.aimY ?? speaker.y + input.depth * 0.45;
+  const baseAngle = Math.atan2(aimY - speaker.y, aimX - speaker.x);
+  const halfAngle = ((input.array?.box.h ?? input.speaker.h) / 2) * (Math.PI / 180);
+  const radius = Math.min(input.depth * 1.15, Math.max(4, Math.hypot(aimX - speaker.x, aimY - speaker.y) * 1.32));
+  return coverageShape(originX, originZ, baseAngle - halfAngle, baseAngle + halfAngle, () => radius, color, { fill: 0.34, core: 0.22 }, true);
 }
 
 function createSpeaker(
@@ -327,11 +357,19 @@ function buildVenue(
   }
 
   // Coverage sectors are approximate visualisations of horizontal speaker coverage.
+  const subs = result.speakers.filter((speaker) => speaker.type === 'sub');
+  let subDrawn = false;
   result.speakers.forEach((speaker) => {
+    // Subs sit together, so one shape at their centre shows the group's spread.
+    if (speaker.type === 'sub') {
+      if (subDrawn) return;
+      subDrawn = true;
+      speaker = { ...speaker, x: subs.reduce((sum, item) => sum + item.x, 0) / subs.length };
+    }
     const shade = createCoverage(
       speaker,
       input,
-      speaker.type === 'delay' ? '#a24cf0' : speaker.type === 'fill' ? '#12b886' : '#1479ff',
+      speaker.type === 'sub' ? '#4a2410' : speaker.type === 'delay' ? '#d6247f' : speaker.type === 'fill' ? '#ff8cc6' : '#ff3d9a',
     );
     if (shade) target.add(shade);
   });
