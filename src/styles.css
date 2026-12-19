@@ -747,3 +747,71 @@ nav[role='tablist'] button[aria-selected='true'] { box-shadow: 0 5px 13px rgba(6
 .inventory-inline-status button { flex: 0 0 auto; border-color: currentColor; background: transparent; color: inherit; white-space: nowrap; }
 .inventory-inline-status button:hover:not(:disabled) { border-color: #392414; background: #392414; color: #fff8e9; }
 @media (max-width: 620px) { .inventory-inline-status { align-items: flex-start; flex-direction: column; } }
+
+/* Glossy blue modules: compact status tiles, spec summaries, check lists and builder headings. */
+:root {
+  --gloss-blue-top: #3f86f5;
+  --gloss-blue-mid: #1f56d6;
+  --gloss-blue-low: #17399e;
+  --gloss-blue-deep: #0f2570;
+  --gloss-edge: #14297a;
+}
+.inventory-metric:not(.is-short),
+#summary div:not(.inventory-summary-pill),
+section:has(> #ampSpec),
+section:has(> #cabSpec),
+section:has(> #procChecks),
+.amp-builder-section > h2 {
+  position: relative;
+  overflow: hidden;
+  border: 1px solid var(--gloss-edge);
+  background:
+    linear-gradient(180deg, rgba(255,255,255,.34) 0%, rgba(255,255,255,.08) 46%, rgba(255,255,255,0) 47%),
+    linear-gradient(180deg, var(--gloss-blue-top) 0%, var(--gloss-blue-mid) 46%, var(--gloss-blue-low) 54%, var(--gloss-blue-deep) 100%);
+  box-shadow: inset 0 1px 0 rgba(255,255,255,.7), inset 0 -12px 20px rgba(8,22,80,.32), 0 10px 24px rgba(29,78,216,.28);
+  color: #f4f8ff;
+  text-shadow: 0 1px 1px rgba(8,22,80,.45);
+}
+.amp-builder-section > h2 {
+  padding: 10px 14px;
+  border-radius: 12px;
+  font-size: 17px;
+}
+.inventory-metric:not(.is-short):hover,
+section:has(> #ampSpec):hover,
+section:has(> #cabSpec):hover,
+section:has(> #procChecks):hover {
+  box-shadow: inset 0 1px 0 rgba(255,255,255,.75), inset 0 -12px 20px rgba(8,22,80,.32), 0 14px 30px rgba(29,78,216,.36);
+}
+.inventory-metric:not(.is-short) > span,
+.inventory-metric:not(.is-short) strong,
+.inventory-metric:not(.is-short) small,
+section:has(> #ampSpec) h2,
+section:has(> #cabSpec) h2,
+section:has(> #procChecks) h2,
+section:has(> #ampSpec) li,
+section:has(> #cabSpec) li,
+section:has(> #procChecks) li { color: #f4f8ff; }
+section:has(> #ampSpec) b,
+section:has(> #cabSpec) b { color: #fff; }
+section:has(> #procChecks) .tag.bad { color: #ffd3cc; }
+section:has(> #procChecks) .tag.warn { color: #ffe9a8; }
+section:has(> #procChecks) .tag.info { color: #d4e6ff; }
+.proc-band { border-color: rgba(29,78,216,.45); border-radius: 12px; box-shadow: inset 0 1px 0 rgba(255,255,255,.8), 0 0 0 1px rgba(109,182,255,.25); }
+.proc-band > legend {
+  padding: 3px 12px;
+  border: 1px solid var(--gloss-edge);
+  border-radius: 99px;
+  background: linear-gradient(180deg, var(--gloss-blue-top), var(--gloss-blue-mid) 50%, var(--gloss-blue-deep));
+  box-shadow: inset 0 1px 0 rgba(255,255,255,.65);
+  color: #f4f8ff;
+  font-weight: 800;
+}
+@media (prefers-reduced-motion: reduce) { .inventory-metric:not(.is-short):hover { transform: none; } }
+
+#summary div:not(.inventory-summary-pill) { text-shadow: none; }
+#summary div:not(.inventory-summary-pill) b { color: #fff; text-shadow: 0 1px 2px rgba(8,22,80,.55); }
+#summary div:not(.inventory-summary-pill) span { color: #e3eeff; }
+#summary div:not(.inventory-summary-pill):hover { box-shadow: inset 0 1px 0 rgba(255,255,255,.75), inset 0 -12px 20px rgba(8,22,80,.32), 0 16px 30px rgba(29,78,216,.38); }
+#procBands { display: grid; gap: 14px; }
+.proc-band { width: 100%; max-width: none; min-width: 0; margin: 0; padding: 14px; border: 1px solid rgba(29,78,216,.45); }
