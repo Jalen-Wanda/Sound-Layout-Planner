@@ -32,7 +32,8 @@
   <label>Event type<select id="event"></select></label>
   <h2>Equipment</h2>
   <label>Mains type<select id="mains"><option value="point">Point source on stands</option><option value="array">Flown line array</option></select></label>
-  <div id="arrayFields" hidden style="display:grid;gap:8px"><label>Array box<select id="arrayKey"></select></label><div class="pair"><label>Boxes per side<input id="boxes" type="number" min="2" max="24" step="1" value="8"></label><label>Top of array (m)<input id="hang" type="number" min="2.5" max="20" step="0.1" value="6"></label><label>Boxes per amp channel<input id="perChannel" type="number" min="1" max="4" step="1" value="2"></label><label>Box sensitivity (dB)<input id="a_sens" type="number" min="85" max="120" step="any"></label><label>Box power (W RMS)<input id="a_watts" type="number" min="50" max="3000" step="any"></label><label>Box impedance (Ω)<input id="a_ohms" type="number" min="4" max="32" step="any"></label><label>Horizontal (°)<input id="a_h" type="number" min="60" max="140" step="any"></label><label>Box height (m)<input id="a_boxH" type="number" min="0.1" max="0.8" step="any"></label><label>Max splay (°)<input id="a_maxSplay" type="number" min="1" max="15" step="any"></label><label>Box weight (kg)<input id="a_weight" type="number" min="3" max="120" step="any"></label></div></div>
+  <div id="arrayFields" hidden style="display:grid;gap:8px"><label>Array drive<select id="arrayDrive"><option value="passive">Passive (needs amp channels)</option><option value="active">Powered (built-in amp)</option></select></label><label>Array box<select id="arrayKey"></select></label><div class="pair"><label>Boxes per side<input id="boxes" type="number" min="2" max="24" step="1" value="8"></label><label>Top of array (m)<input id="hang" type="number" min="2.5" max="20" step="0.1" value="6"></label><label>Boxes per amp channel<input id="perChannel" type="number" min="1" max="4" step="1" value="2"></label><label>Box sensitivity (dB)<input id="a_sens" type="number" min="85" max="120" step="any"></label><label>Box power (W RMS)<input id="a_watts" type="number" min="50" max="3000" step="any"></label><label>Box impedance (Ω)<input id="a_ohms" type="number" min="4" max="32" step="any"></label><label>Horizontal (°)<input id="a_h" type="number" min="60" max="140" step="any"></label><label>Box height (m)<input id="a_boxH" type="number" min="0.1" max="0.8" step="any"></label><label>Max splay (°)<input id="a_maxSplay" type="number" min="1" max="15" step="any"></label><label>Box weight (kg)<input id="a_weight" type="number" min="3" max="120" step="any"></label></div></div>
+  <label>Top speaker drive<select id="speakerDrive"><option value="passive">Passive (needs an amp)</option><option value="active">Powered (built-in amp)</option></select></label>
   <label id="topsLabel">Top speakers<select id="speakerKey"></select></label>
   <div class="pair">
     <label>Sensitivity (dB)<input id="sens" type="number" min="80" max="115"></label>
@@ -40,9 +41,18 @@
     <label>Impedance (Ω)<input id="ohms" type="number" min="4" max="16"></label>
     <label>Coverage (°)<input id="h" type="number" min="30" max="160"></label>
   </div>
+  <label>Subwoofer drive<select id="subDrive"><option value="passive">Passive (needs an amp)</option><option value="active">Powered (built-in amp)</option></select></label>
   <label>Subwoofers<select id="subKey"></select></label>
   <label>Amplifier (passive speakers)<select id="ampKey"></select></label>
+  <div class="pair">
+    <label>Amplifiers to use (0 = automatic)<input id="ampCount" type="number" min="0" max="500" step="1" value="0"></label>
+    <label>Channel mode<select id="ampMode"><option value="auto">As set on the amp</option><option value="stereo">Stereo / dual mono</option><option value="bridge">Bridge-mono</option><option value="parallel">Parallel mono</option></select></label>
+  </div>
   <label>Mixer<select id="mixerKey"></select></label>
+  <div class="pair">
+    <label>Tops linked per amp channel<input id="topsPerChannel" type="number" min="1" max="4" step="1" value="1"></label>
+    <label>Subs linked per amp channel<input id="subsPerChannel" type="number" min="1" max="4" step="1" value="1"></label>
+  </div>
   <label class="check"><input id="cardioid" type="checkbox">Cardioid subs (less bass on stage)</label>
   <h2>Stage</h2>
   <div class="pair">
@@ -105,7 +115,7 @@
 <div id="results">
   <div id="summary"></div>
   <div id="inventoryInlineStatus" class="inventory-inline-status" hidden></div>
-  <nav role="tablist"><button type="button" role="tab" data-tab="plan">Plan</button><button type="button" role="tab" data-tab="inventory">My equipment</button><button type="button" role="tab" data-tab="array" id="arrayTab" hidden>Line array</button><button type="button" role="tab" data-tab="timing">Timing</button><button type="button" role="tab" data-tab="mixer">Mixer</button><button type="button" role="tab" data-tab="cables">Cables and kit</button><button type="button" role="tab" data-tab="system">Amps and power</button><button type="button" role="tab" data-tab="help">Sound check</button></nav>
+  <nav role="tablist"><button type="button" role="tab" data-tab="plan">Plan</button><button type="button" role="tab" data-tab="inventory">My equipment</button><button type="button" role="tab" data-tab="array" id="arrayTab" hidden>Line array</button><button type="button" role="tab" data-tab="timing">Timing</button><button type="button" role="tab" data-tab="mixer">Mixer</button><button type="button" role="tab" data-tab="crossover">Crossover</button><button type="button" role="tab" data-tab="cables">Cables and kit</button><button type="button" role="tab" data-tab="system">Amps and power</button><button type="button" role="tab" data-tab="help">Sound check</button></nav>
 <div class="panel" data-panel="plan">
   <section class="venue-section">
     <div class="venue-heading">
@@ -113,6 +123,7 @@
       <div class="scene-tools" role="group" aria-label="Venue view options">
         <button type="button" class="scene-choice" data-scene="3d" aria-pressed="true">3D view</button>
         <button type="button" class="scene-choice" data-scene="2d" aria-pressed="false">2D plan</button>
+        <button type="button" id="resetView" class="scene-choice" title="Return the 3D camera to the default view">Reset view</button>
         <button type="button" id="coverageToggle" class="coverage-toggle" aria-pressed="true"><span class="toggle-dot"></span> Coverage</button>
       </div>
     </div>
@@ -181,6 +192,19 @@
   <section><h2>Channel sheet</h2><div class="scroll"><table><thead><tr><th>Ch</th><th>Source</th><th>Via</th><th>High-pass</th><th>Phantom</th><th>Comp ratio, attack/release</th><th>Gate attack/release</th><th>EQ starting point</th></tr></thead><tbody id="channels"></tbody></table></div><p class="hint">Set compressor threshold for 3 to 6 dB of reduction on loud parts, and gate threshold just above the spill.</p></section>
   <section><h2>Add your mixer</h2><form id="wizard" novalidate><div id="slides"></div><div class="row"><button type="button" id="back">Back</button><button type="button" id="next">Next</button><span id="wizardMsg" role="status"></span></div></form><div class="row"><button type="button" id="exportMixer">Copy selected mixer</button><button type="button" id="deleteMixer">Delete selected mixer</button></div><details id="shareBox" style="margin-top:8px"><summary>Share or import a mixer</summary><textarea id="share" aria-label="Mixer as text"></textarea><div class="row"><button type="button" id="importMixer">Import pasted mixer</button></div></details><p id="shareMsg" role="status"></p></section>
 </div>
+<div class="panel" data-panel="crossover">
+  <section><h2>Crossover and speaker management</h2>
+    <p class="hint">The processor sits between the mixer and the amps. Enter the tuning for each frequency band; the checks below catch gaps, mismatched filters and unsafe settings. Save project or Export JSON on the Plan tab keeps these settings with the rest of the rig, so a saved project works as a reusable venue or event preset.</p>
+    <div class="pair">
+      <label>Processor type<select id="procType"></select></label>
+      <label>I/O configuration<select id="procIo"></select></label>
+      <label>Operating mode<select id="procMode"></select></label>
+    </div>
+    <div class="row"><button type="button" id="procReset">Reset to suggested tuning</button></div>
+  </section>
+  <section><h2>Bands</h2><div id="procBands"></div></section>
+  <section><h2>Signal-flow checks</h2><ul id="procChecks"></ul></section>
+</div>
 <div class="panel" data-panel="cables">
   <section><h2>How many to pack</h2><div class="scroll"><table><thead><tr><th>Cable</th><th>Length</th><th>In use</th><th>Spare</th><th>Pack</th></tr></thead><tbody id="totals"></tbody></table></div></section>
   <section><h2>Other kit</h2><div class="scroll"><table><thead><tr><th>Item</th><th>Quantity</th></tr></thead><tbody id="kit"></tbody></table></div></section>
@@ -190,6 +214,71 @@
 <div class="panel" data-panel="system">
   <section><h2>Signal chain</h2><ol id="chain"></ol></section>
   <section><h2>Amps, processing and power</h2><ul id="settings"></ul></section>
+  <section><h2>Selected amplifier</h2><ul id="ampSpec"></ul></section>
+  <section><h2>Selected speaker and subwoofer</h2><ul id="cabSpec"></ul></section>
+  <section class="amp-builder-section"><h2>Add your speaker or subwoofer</h2>
+    <p class="hint">Describe a cabinet you own. Subwoofers go in the subwoofer list; everything else goes in the top speaker list. Check the figures against the manufacturer's manual.</p>
+    <form id="speakerForm" novalidate>
+      <label>Cabinet name<input id="sx_name" type="text" maxlength="60"></label>
+      <div class="pair">
+        <label>Cabinet category<select id="sx_category"></select></label>
+        <label>Driver configuration<input id="sx_driver" type="text" maxlength="80" placeholder='e.g. 1x 15" LF + 1x 1.4" HF'></label>
+        <label>Drive type<select id="sx_active"><option value="no">Passive (needs an amp channel)</option><option value="yes">Active / self-powered (needs mains power)</option></select></label>
+        <label id="sx_modeRow">Drive mode<select id="sx_mode"></select></label>
+      </div>
+      <fieldset id="sx_bands"><legend>Electrical specs</legend></fieldset>
+      <fieldset><legend>Acoustic and crossover</legend>
+        <div class="pair">
+          <label>Frequency response low (Hz)<input id="sx_fLow" type="number" min="10" max="20000" step="any" value="55"></label>
+          <label>Frequency response high (Hz)<input id="sx_fHigh" type="number" min="20" max="40000" step="any" value="18000"></label>
+          <label>Sensitivity 1 W / 1 m (dB)<input id="sx_sens" type="number" min="70" max="130" step="any" value="97"></label>
+          <label>Max SPL peak (dB)<input id="sx_maxSpl" type="number" min="80" max="160" step="any" value="125"></label>
+          <label>Horizontal coverage (°)<input id="sx_h" type="number" min="20" max="360" step="any" value="90"></label>
+          <label>Vertical coverage (°)<input id="sx_v" type="number" min="5" max="360" step="any" value="50"></label>
+          <label>Recommended HPF (Hz)<input id="sx_hpf" type="number" min="0" max="5000" step="any" value="0"></label>
+          <label>Recommended LPF (Hz)<input id="sx_lpf" type="number" min="0" max="40000" step="any" value="0"></label>
+          <label>HF crossover (Hz)<input id="sx_hf" type="number" min="0" max="40000" step="any" value="0"></label>
+        </div>
+        <label class="check"><input id="sx_hpfOn" type="checkbox">I will enable the high-pass filter on this cabinet's amp channel</label>
+      </fieldset>
+      <fieldset><legend>Connectors and wiring</legend>
+        <div class="check-group" id="sx_connectors"></div>
+        <label>Pinout<select id="sx_pinout"></select></label>
+        <label class="check"><input id="sx_thru" type="checkbox">Parallel thru / link port</label>
+      </fieldset>
+      <div class="row"><button type="button" id="sx_save">Save cabinet</button><button type="button" id="sx_delete" hidden>Delete selected custom cabinet</button><span id="sx_msg" role="status"></span></div>
+    </form>
+  </section>
+
+  <section class="amp-builder-section"><h2>Add your amplifier</h2>
+    <p class="hint">Describe an amplifier you own. It is added to the amplifier list and to My equipment, where you enter how many you have.</p>
+    <form id="ampForm" novalidate>
+      <label>Amplifier name<input id="ax_name" type="text" maxlength="60"></label>
+      <div class="pair">
+        <label>Number of channels<select id="ax_channels"><option value="1">1</option><option value="2" selected>2</option><option value="4">4</option><option value="8">8</option></select></label>
+        <label>Gain (dB)<input id="ax_gain" type="number" min="20" max="50" step="any" value="32"></label>
+        <label>Power at 8 Ω (W per channel)<input id="ax_w8" type="number" min="1" max="20000" step="any" value="600"></label>
+        <label>Power at 4 Ω (W per channel)<input id="ax_w4" type="number" min="1" max="20000" step="any" value="950"></label>
+        <label>Power at 2 Ω (optional)<input id="ax_w2" type="number" min="0" max="30000" step="any" value="0"></label>
+      </div>
+      <fieldset id="ax_pairs"><legend>Channel routing per pair</legend></fieldset>
+      <label class="check"><input id="ax_dsp" type="checkbox">Built-in DSP</label>
+      <div id="ax_dspFields" hidden>
+        <div class="check-group" id="ax_filters"></div>
+        <div class="pair">
+          <label>EQ bands (parametric)<input id="ax_eq" type="number" min="0" max="31" step="1" value="8"></label>
+          <label>Max output delay (ms)<input id="ax_delay" type="number" min="0" max="5000" step="any" value="100"></label>
+        </div>
+        <label class="check"><input id="ax_fir" type="checkbox">FIR filter support</label>
+        <div class="check-group" id="ax_limiters"></div>
+      </div>
+      <fieldset><legend>Analog inputs</legend><div class="check-group" id="ax_analog"></div><label>Analog input channels<input id="ax_analogCh" type="number" min="0" max="16" step="1" value="2"></label></fieldset>
+      <fieldset><legend>Digital and network audio</legend><div class="check-group" id="ax_digital"></div></fieldset>
+      <fieldset><legend>Speaker output connectors</legend><div class="check-group" id="ax_outputs"></div></fieldset>
+      <label class="check"><input id="ax_telemetry" type="checkbox">Remote monitoring over Ethernet</label>
+      <div class="row"><button type="button" id="ax_save">Save amplifier</button><button type="button" id="ax_delete" hidden>Delete selected amplifier</button><span id="ax_msg" role="status"></span></div>
+    </form>
+  </section>
 </div>
 <div class="panel" data-panel="help">
   <section><h2>Set-up and sound check</h2><ol id="startup"></ol></section>

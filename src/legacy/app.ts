@@ -10,9 +10,23 @@ import {
   mixerCapabilities,
   escapeHtml,
 } from '../domain/mixers';
-import type { Mixer } from '../domain/types';
+import {
+  AMP_MODES, ANALOG_INPUTS, DIGITAL_INPUTS, DSP_FILTERS, DSP_LIMITERS, OUTPUT_CONNECTORS,
+  channelsPerUnit, cleanAmp, describeAmp, loadAmps, storeAmps,
+} from '../domain/amps';
+import type { AmpMode } from '../domain/amps';
+import {
+  BAND_MODES, BAND_ROLES, FILTER_TYPES, IO_OPTIONS, PROCESSOR_TYPES, SLOPES,
+  checkProcessing, cleanProcessing, defaultBands,
+} from '../domain/processing';
+import type { BandMode, FilterType, ProcessingConfig, ProcessorType } from '../domain/processing';
+import {
+  CABINET_CATEGORIES, CABINET_CONNECTORS, CABINET_PINOUTS, DRIVE_MODES, IMPEDANCES,
+  cleanCabinet, loadCabinets, storeCabinets,
+} from '../domain/speakers';
+import type { Amplifier, Mixer, SpeakerEquipment, SubEquipment } from '../domain/types';
 import type { PlanInput } from '../domain/types';
-import { applyInventory, emptyInventory, normalizeInventory } from '../domain/inventory';
+import { applyInventory, emptyInventory, normalizeInventory, pooledStock } from '../domain/inventory';
 import type { EquipmentInventory, InventoryAwarePlan } from '../domain/inventory';
 
 interface ProjectSnapshot {
@@ -21,6 +35,9 @@ interface ProjectSnapshot {
   savedAt: string;
   state: Record<string, string | boolean>;
   mixers: Record<string, Mixer>;
+  amps?: Record<string, Amplifier>;
+  cabinets?: Record<string, unknown>;
+  processing?: unknown;
   speakerOverrides: Record<string, { x: number; y: number }>;
   inventory?: EquipmentInventory;
 }
@@ -61,6 +78,32 @@ export function bootPlanner(): void {
   let speakerOverrides: Record<string, { x: number; y: number }> = {};
   for (const [k, v] of Object.entries(Mixers.load())) { const m = Mixers.clean(v); if (m && k.startsWith('u')) custom[k] = m; }
 
+  // User-defined amplifiers live in the same catalogue as the built-in ones.
+  let customAmps: Record<string, Amplifier> = loadAmps();
+  Object.assign(DATA.amps, customAmps);
+
+  // User-defined cabinets are added to the top or subwoofer list.
+  let customCabinets: Record<string, unknown> = {};
+  const addCabinetsToCatalogue = (all: Record<string, unknown>) => {
+    for (const [key, raw] of Object.entries(all)) {
+      const cleaned = cleanCabinet(raw);
+      if (!cleaned || !key.startsWith('us')) continue;
+      customCabinets[key] = raw;
+      (cleaned.isSub ? DATA.subs : DATA.speakers)[key] = cleaned.box;
+    }
+  };
+  const removeCustomCabinets = () => {
+    Object.keys(customCabinets).forEach(key => { delete DATA.speakers[key]; delete DATA.subs[key]; });
+    customCabinets = {};
+  };
+  addCabinetsToCatalogue(loadCabinets());
+
+  // Crossover / speaker-management settings.
+  const PROCESSING_KEY = 'soundplan-processing';
+  let suggestedCrossover = 95;
+  let processing: ProcessingConfig = cleanProcessing(null);
+  try { processing = cleanProcessing(JSON.parse(localStorage.getItem(PROCESSING_KEY) ?? 'null')); } catch { /* Start with defaults. */ }
+
   const selects: Record<string, string> = { event: 'events', surface: 'surfaces', speakerKey: 'speakers', subKey: 'subs', ampKey: 'amps', mixerKey: 'mixers' };
   const defaults: Record<string, string> = { event: 'band', surface: 'mixed', speakerKey: 'p12', subKey: 's18', ampKey: 'medium', mixerKey: 'm16' };
   const gearFields = ['sens', 'watts', 'ohms', 'h'] as const;
@@ -77,9 +120,9 @@ export function bootPlanner(): void {
   } catch { /* Invalid or unavailable saved inventory starts empty. */ }
 
   const inventoryGroups = [
-    { key: 'speakers' as const, title: 'Top speakers', note: 'Point-source cabinets used as mains, delays and fills.', items: DATA.speakers },
-    { key: 'arrays' as const, title: 'Line-array boxes', note: 'Total physical box count across both hangs.', items: DATA.arrays },
-    { key: 'subs' as const, title: 'Subwoofers', note: 'Physical low-frequency cabinets.', items: DATA.subs },
+    { key: 'speakers' as const, title: 'Top speakers', note: 'Point-source cabinets. Passive tops of any size count together, and so do powered tops.', items: DATA.speakers },
+    { key: 'arrays' as const, title: 'Line-array boxes', note: 'Total boxes across both hangs. Passive boxes count together, and so do powered ones.', items: DATA.arrays },
+    { key: 'subs' as const, title: 'Subwoofers', note: 'Low-frequency cabinets. Passive subs of any size count together, and so do powered subs.', items: DATA.subs },
     { key: 'amps' as const, title: 'Amplifiers', note: 'Amplifier units available for passive systems.', items: DATA.amps },
     { key: 'mixers' as const, title: 'Mixing consoles', note: 'Include any custom mixers you have added.', items: allMixers() },
   ];
@@ -130,6 +173,49 @@ export function bootPlanner(): void {
   $('arrayKey').value = 'la8';
   const fillArray = () => arrayFields.forEach(f => { $('a_' + f).value = String(DATA.arrays[$('arrayKey').value]![f]); });
 
+  // Powered / passive toggle. Each model list can be narrowed to one drive type;
+  // switching the toggle selects the same-size cabinet of the other drive type.
+  type DriveModel = { name: string; size?: number; active: boolean };
+  const driveSelects = [
+    { id: 'speakerKey', drive: 'speakerDrive', group: 'speakers' },
+    { id: 'subKey', drive: 'subDrive', group: 'subs' },
+    { id: 'arrayKey', drive: 'arrayDrive', group: 'arrays' },
+  ];
+  const driveModels = (group: string) => dataCollection(group) as unknown as Record<string, DriveModel>;
+  const fillModelOptions = (entry: (typeof driveSelects)[number], filter: boolean) => {
+    const wantActive = $(entry.drive).value === 'active';
+    const models = Object.fromEntries(Object.entries(driveModels(entry.group)).filter(([, m]) => !filter || m.active === wantActive));
+    $(entry.id).innerHTML = options(models);
+  };
+  /** Show every model so a saved selection can be restored. */
+  const expandModelOptions = () => driveSelects.forEach(entry => {
+    const current = $(entry.id).value;
+    fillModelOptions(entry, false);
+    $(entry.id).value = current;
+  });
+  /** Match each drive toggle to the selected model and filter the lists again. */
+  const refreshDriveFilters = () => driveSelects.forEach(entry => {
+    const key = $(entry.id).value;
+    const model = driveModels(entry.group)[key];
+    if (model) $(entry.drive).value = model.active ? 'active' : 'passive';
+    fillModelOptions(entry, true);
+    if (model) $(entry.id).value = key;
+  });
+  const switchDrive = (entry: (typeof driveSelects)[number]) => {
+    const models = driveModels(entry.group);
+    const current = models[$(entry.id).value];
+    const wantActive = $(entry.drive).value === 'active';
+    const candidates = Object.entries(models).filter(([, m]) => m.active === wantActive);
+    const sameSize = candidates.find(([, m]) => current?.size !== undefined && m.size === current.size);
+    const closest = [...candidates].sort((a, b) => Math.abs((a[1].size ?? 0) - (current?.size ?? 0)) - Math.abs((b[1].size ?? 0) - (current?.size ?? 0)))[0];
+    const pick = (sameSize ?? closest)?.[0];
+    fillModelOptions(entry, true);
+    if (pick) $(entry.id).value = pick;
+    if (entry.id === 'speakerKey') fillGear();
+    if (entry.id === 'arrayKey') fillArray();
+  };
+  refreshDriveFilters();
+
   // Input list: one number box per source type.
   $('counts').innerHTML = Object.entries(DATA.channels).map(([k, c]) => `<label>${c.name}<input id="n_${k}" type="number" min="0" max="24" value="0"></label>`).join('');
   function presetInputs() {
@@ -147,10 +233,12 @@ export function bootPlanner(): void {
     try {
       localStorage.setItem(KEY, JSON.stringify(state));
       localStorage.setItem('soundplan-speaker-overrides-v1', JSON.stringify(speakerOverrides));
+      localStorage.setItem(PROCESSING_KEY, JSON.stringify(processing));
       storeInventory();
     } catch { /* Browser storage or pasted data can be unavailable or invalid. */ }
   }
   function restore() {
+    expandModelOptions();
     try {
       const state = (JSON.parse(localStorage.getItem(KEY) ?? '{}') || {}) as Record<string, string | boolean>;
       for (const [id, v] of Object.entries(state)) {
@@ -161,6 +249,7 @@ export function bootPlanner(): void {
         $('monitorCabinets').value = $('monitors').value;
       }
       if (!allMixers()[$('mixerKey').value]) $('mixerKey').value = defaults.mixerKey;
+      refreshDriveFilters();
       const rawOverrides: unknown = JSON.parse(localStorage.getItem('soundplan-speaker-overrides-v1') ?? '{}');
       if (rawOverrides && typeof rawOverrides === 'object') {
         speakerOverrides = {};
@@ -210,6 +299,9 @@ export function bootPlanner(): void {
       savedAt: new Date().toISOString(),
       state: collectProjectState(),
       mixers: custom,
+      amps: customAmps,
+      cabinets: customCabinets,
+      processing,
       speakerOverrides,
       inventory: readInventoryFromUi(),
     };
@@ -223,6 +315,27 @@ export function bootPlanner(): void {
     } catch { setProjectStatus('Browser storage is full or unavailable. Export the project JSON instead.'); }
   };
   const applyProjectSnapshot = (snapshot: ProjectSnapshot) => {
+    if (snapshot.amps && typeof snapshot.amps === 'object') {
+      Object.keys(customAmps).forEach(key => delete DATA.amps[key]);
+      customAmps = {};
+      Object.entries(snapshot.amps).forEach(([key, value]) => {
+        const cleaned = cleanAmp(value);
+        if (key.startsWith('ua') && cleaned) { customAmps[key] = cleaned; DATA.amps[key] = cleaned; }
+      });
+      storeAmps(customAmps);
+      $('ampKey').innerHTML = options(DATA.amps);
+    }
+    if (snapshot.cabinets && typeof snapshot.cabinets === 'object') {
+      removeCustomCabinets();
+      addCabinetsToCatalogue(snapshot.cabinets);
+      storeCabinets(customCabinets);
+      ['speakerKey', 'subKey'].forEach(id => {
+        const current = $(id).value;
+        $(id).innerHTML = options(id === 'speakerKey' ? DATA.speakers : DATA.subs);
+        $(id).value = current;
+      });
+    }
+    expandModelOptions();
     const fields = document.querySelectorAll<HTMLInputElement | HTMLSelectElement>('#form input, #form select, #bpm');
     const known = new Map(Array.from(fields).map(field => [field.id, field]));
     Object.entries(snapshot.state).forEach(([id, value]) => {
@@ -234,6 +347,7 @@ export function bootPlanner(): void {
     if (!Object.prototype.hasOwnProperty.call(snapshot.state, 'monitorCabinets')) {
       $('monitorCabinets').value = $('monitors').value;
     }
+    refreshDriveFilters();
     speakerOverrides = {};
     if (snapshot.speakerOverrides && typeof snapshot.speakerOverrides === 'object') {
       Object.entries(snapshot.speakerOverrides).forEach(([id, value]) => {
@@ -250,6 +364,10 @@ export function bootPlanner(): void {
       Mixers.store(custom);
       $('mixerKey').innerHTML = options(allMixers());
       if (!allMixers()[$('mixerKey').value]) $('mixerKey').value = defaults.mixerKey;
+    }
+    if (snapshot.processing) {
+      processing = cleanProcessing(snapshot.processing, suggestedCrossover);
+      renderProcessing();
     }
     if (snapshot.inventory) restoreInventory(snapshot.inventory);
     else {
@@ -271,7 +389,7 @@ export function bootPlanner(): void {
     window.setTimeout(() => URL.revokeObjectURL(url), 1_000);
   };
   const exportCurrentProject = () => {
-    downloadJson({ id: `export-${Date.now()}`, name: ($('projectName').value || 'SoundPlan project').trim(), savedAt: new Date().toISOString(), state: collectProjectState(), mixers: custom, speakerOverrides, inventory: readInventoryFromUi() });
+    downloadJson({ id: `export-${Date.now()}`, name: ($('projectName').value || 'SoundPlan project').trim(), savedAt: new Date().toISOString(), state: collectProjectState(), mixers: custom, amps: customAmps, cabinets: customCabinets, processing, speakerOverrides, inventory: readInventoryFromUi() });
     setProjectStatus('Project JSON exported. Keep it with your project files.');
   };
   const importProjectFile = async (file: File) => {
@@ -286,6 +404,9 @@ export function bootPlanner(): void {
         savedAt: new Date().toISOString(),
         state: candidate.state as Record<string, string | boolean>,
         mixers: candidate.mixers && typeof candidate.mixers === 'object' ? candidate.mixers : {},
+        amps: candidate.amps && typeof candidate.amps === 'object' ? candidate.amps : {},
+        cabinets: candidate.cabinets && typeof candidate.cabinets === 'object' ? candidate.cabinets : {},
+        processing: candidate.processing,
         speakerOverrides: candidate.speakerOverrides && typeof candidate.speakerOverrides === 'object' ? candidate.speakerOverrides : {},
         inventory: candidate.inventory && typeof candidate.inventory === 'object' ? candidate.inventory : undefined,
       };
@@ -365,6 +486,9 @@ export function bootPlanner(): void {
     const speaker = { ...DATA.speakers[$('speakerKey').value]! };
     gearFields.forEach(f => speaker[f] = num(f));
     const mixer = allMixers()[$('mixerKey').value]!;
+    const amp: Amplifier = { ...DATA.amps[$('ampKey').value]! };
+    const ampMode = $('ampMode').value;
+    if (ampMode !== 'auto') { amp.mode = ampMode as AmpMode; delete amp.pairModes; }
     const counts: Record<string, number> = {};
     Object.keys(DATA.channels).forEach(key => { const count = Math.floor(num('n_' + key)); if (count > 0) counts[key] = count; });
     let array: PlanInput['array'] = null;
@@ -380,7 +504,9 @@ export function bootPlanner(): void {
       backline: num('backline'), monitors: Math.floor(num('monitors')),
       monitorCabinets: Math.floor(num('monitorCabinets')), counts,
       event: $('event').value, surface: $('surface').value,
-      speaker, sub: DATA.subs[$('subKey').value]!, amp: DATA.amps[$('ampKey').value]!, mixer
+      speaker, sub: DATA.subs[$('subKey').value]!, amp, mixer,
+      ampCount: Math.floor(num('ampCount')),
+      topsPerChannel: Math.floor(num('topsPerChannel')), subsPerChannel: Math.floor(num('subsPerChannel'))
     };
     const recommendedPlan = Engine.plan(input, DATA);
     const appliedInventory = applyInventory(
@@ -398,6 +524,15 @@ export function bootPlanner(): void {
     );
     const sceneInput = appliedInventory.input;
     const r = appliedInventory.result;
+    suggestedCrossover = r.crossover ?? 95;
+    procContext = {
+      hasSubs: r.subCount > 0, needsDelay: r.needsDelay, mixerHasOutDelay: mixer.outDelay,
+      ampDsp: input.amp.dsp, subHpfHz: input.sub.hpfHz || undefined, subLpfHz: input.sub.lpfHz || undefined,
+      topHpfHz: input.speaker.hpfHz || undefined,
+    };
+    const procWarnings = checkProcessing(processing, procContext).filter(w => w.level !== 'info').map(w => ({ ...w, text: `Crossover: ${w.text}` }));
+    const shownWarnings = [...r.warnings, ...procWarnings];
+    renderProcessingChecks();
     const cab = Cables.build(sceneInput, r);
     FloorPlan.draw($('plan') as unknown as SVGSVGElement, input, r);
     window.dispatchEvent(new CustomEvent('soundplan:scene-update', { detail: { input: sceneInput, result: r } }));
@@ -416,9 +551,9 @@ export function bootPlanner(): void {
       ? `${r.subCount} subwoofer${r.subCount === 1 ? '' : 's'} allocated${r.inventory.enabled ? ` · ${r.recommendations.subwoofers} recommended` : ''}`
       : (r.recommendations.subwoofers ? 'No subwoofers allocated from inventory' : 'No subwoofers needed for this event');
     $('easyMonitorSummary').textContent = `${r.monitorCabinets} monitor cabinet${r.monitorCabinets === 1 ? '' : 's'} allocated` + (r.inventory.enabled ? ` · ${r.recommendations.monitorCabinets} planned` : '');
-    $('easyNextSummary').textContent = r.warnings.some(w => w.level === 'bad') ? 'Review the items to fix' : 'Ready for a sound check';
-    const easyWarningRows = r.warnings.length
-      ? r.warnings.map(w => `<li><b>${w.level === 'bad' ? 'Fix' : w.level === 'warn' ? 'Check' : 'Note'}:</b> ${esc(w.text)}</li>`)
+    $('easyNextSummary').textContent = shownWarnings.some(w => w.level === 'bad') ? 'Review the items to fix' : 'Ready for a sound check';
+    const easyWarningRows = shownWarnings.length
+      ? shownWarnings.map(w => `<li><b>${w.level === 'bad' ? 'Fix' : w.level === 'warn' ? 'Check' : 'Note'}:</b> ${esc(w.text)}</li>`)
       : ['<li>No automatic planning issues were found. Still complete a real sound check before the event.</li>'];
     $('easyWarnings').innerHTML = easyWarningRows.join('');
     const summaryRows: Array<[string | number, string]> = [
@@ -441,7 +576,7 @@ export function bootPlanner(): void {
     const inventoryPlanButton = document.getElementById('openInventoryFromPlan');
     inventoryPlanButton?.addEventListener('click', () => show('inventory'));
 
-    list('warnings', r.warnings.length ? r.warnings.map(x => `<span class="tag ${x.level}">${{ bad: 'Fix', warn: 'Check', info: 'Note' }[x.level]}</span> ${x.text}`) : ['No problems found with these figures.']);
+    list('warnings', shownWarnings.length ? shownWarnings.map(x => `<span class="tag ${x.level}">${{ bad: 'Fix', warn: 'Check', info: 'Note' }[x.level]}</span> ${x.text}`) : ['No problems found with these figures.']);
 
     const arrayPlacement = r.speakers.find(s => s.array);
     const mainPlacement = r.speakers.find(s => s.type === 'main');
@@ -499,6 +634,8 @@ export function bootPlanner(): void {
       c.gate ? (mixer.gate ? `${c.gate[0]}/${c.gate[1]} ms` : 'no gate') : 'off',
       mixer.eqBands >= 4 ? c.eq : c.tone]));
     $('deleteMixer').hidden = !custom[$('mixerKey').value];
+    updateAmpDeleteButton();
+    updateCabinetDelete();
 
     // Amps and cables
     const poweredMains = isArray ? input.array!.box.active : speaker.active;
@@ -507,15 +644,17 @@ export function bootPlanner(): void {
     if (r.subCount) chain.push(`Sub send → crossover → ${input.sub.active ? 'powered subs' : 'sub amps → subs'}`);
     if (r.monitors) chain.push('Aux sends → stage monitors, placed in the dead spot of each microphone');
     list('chain', chain);
-    const amp = [];
-    if (r.ampChannels) amp.push(`${r.amps} × ${input.amp.name}: ${r.ampChannels} channels in use, ${isArray && !input.array!.box.active ? `up to ${r.array!.perCh} array boxes per channel` : 'one speaker per channel'}. Stereo or dual mode, not bridged.`, 'Amp gain knobs: start fully down, then raise until a healthy mixer level gives the volume you need.');
-    if (r.limiters.array) amp.push(`Array limiter: ${r.limiters.array.dBu} dBu at the amp input (${r.limiters.array.volts} V out).`);
-    if (r.limiters.top) amp.push(`Top limiter: ${r.limiters.top.dBu} dBu at the amp input (${r.limiters.top.volts} V out at ${input.amp.gain} dB gain).`);
-    if (r.limiters.sub) amp.push(`Sub limiter: ${r.limiters.sub.dBu} dBu at the amp input (${r.limiters.sub.volts} V out).`);
-    if (r.crossover) amp.push(`Crossover: ${r.crossover} Hz, Linkwitz-Riley 24 dB/octave. High-pass the tops, low-pass the subs, and add a 35 Hz high-pass to the subs.`);
-    if (poweredMains) amp.push('Powered tops: input on “line”, speaker volume at its nominal (unity) mark, built-in limiter on.');
-    amp.push(`Electricity: roughly ${r.power.watts} W, so plan on at least ${r.power.circuits} separate 16 A circuit${r.power.circuits > 1 ? 's' : ''} at 230 V.`);
-    list('settings', amp);
+    const ampLines: string[] = [];
+    if (r.ampChannels) ampLines.push(`${r.amps} × ${input.amp.name}: ${r.ampChannels} channels in use, ${isArray && !input.array!.box.active ? `up to ${r.array!.perCh} array boxes per channel` : 'one speaker per channel'}. ${channelsPerUnit(input.amp)} speaker output${channelsPerUnit(input.amp) === 1 ? '' : 's'} per unit.${input.ampCount ? ' Unit count set by you.' : ''}`, 'Amp gain knobs: start fully down, then raise until a healthy mixer level gives the volume you need.');
+    if (r.limiters.array) ampLines.push(`Array limiter: ${r.limiters.array.dBu} dBu at the amp input (${r.limiters.array.volts} V out).`);
+    if (r.limiters.top) ampLines.push(`Top limiter: ${r.limiters.top.dBu} dBu at the amp input (${r.limiters.top.volts} V out at ${input.amp.gain} dB gain).`);
+    if (r.limiters.sub) ampLines.push(`Sub limiter: ${r.limiters.sub.dBu} dBu at the amp input (${r.limiters.sub.volts} V out).`);
+    if (r.crossover) ampLines.push(`Crossover: ${r.crossover} Hz, Linkwitz-Riley 24 dB/octave. High-pass the tops, low-pass the subs, and add a 35 Hz high-pass to the subs.`);
+    if (poweredMains) ampLines.push('Powered tops: input on “line”, speaker volume at its nominal (unity) mark, built-in limiter on.');
+    list('ampSpec', describeAmp(input.amp));
+    list('cabSpec', [describeCabinet('Top', input.speaker), describeCabinet('Sub', input.sub)]);
+    ampLines.push(`Electricity: roughly ${r.power.watts} W, so plan on at least ${r.power.circuits} separate 16 A circuit${r.power.circuits > 1 ? 's' : ''} at 230 V.`);
+    list('settings', ampLines);
 
     rows('totals', cab.summary.map(t => [t.type, `${t.length} m`, t.used, t.spare, `<b>${t.used + t.spare}</b>`]));
     rows('kit', Object.entries(cab.kit).map(([k, n]) => [esc(k), n]));
@@ -592,10 +731,13 @@ export function bootPlanner(): void {
     $('outdoor').value = setting;
     $('event').value = event;
     $('mains').value = 'point';
+    expandModelOptions();
     $('speakerKey').value = easiestStockedModel('speakers', event === 'speech' ? 'p10' : event === 'dj' ? 'p15' : 'p12');
     $('subKey').value = easiestStockedModel('subs', event === 'speech' ? 's15' : 's18');
     $('ampKey').value = easiestStockedModel('amps', 'medium');
     $('mixerKey').value = easiestStockedModel('mixers', 'm16');
+    refreshDriveFilters();
+    fillGear();
     $('cardioid').checked = false;
     $('height').value = setting === 'yes' ? '4.5' : width >= 25 ? '7' : '4.5';
     $('temp').value = '22';
@@ -644,6 +786,7 @@ export function bootPlanner(): void {
     speakerOverrides[detail.id] = { x: detail.x, y: detail.y };
     update();
   });
+  $('resetView').addEventListener('click', () => window.dispatchEvent(new CustomEvent('soundplan:reset-view')));
   $('coverageToggle').addEventListener('click', () => {
     const on = $('coverageToggle').getAttribute('aria-pressed') !== 'true';
     $('coverageToggle').setAttribute('aria-pressed', String(on));
@@ -652,6 +795,220 @@ export function bootPlanner(): void {
     window.dispatchEvent(new CustomEvent('soundplan:coverage', { detail: { enabled: on } }));
   });
   setScene('3d');
+
+  // Add-an-amplifier builder
+  const checkGroup = (id: string, group: string, values: readonly string[]) => {
+    $(id).innerHTML = values.map(v => `<label class="check"><input type="checkbox" data-ax-group="${group}" value="${esc(v)}">${esc(v)}</label>`).join('');
+  };
+  checkGroup('ax_filters', 'filters', DSP_FILTERS);
+  checkGroup('ax_limiters', 'limiters', DSP_LIMITERS);
+  checkGroup('ax_analog', 'analogInputs', ANALOG_INPUTS);
+  checkGroup('ax_digital', 'digitalInputs', DIGITAL_INPUTS);
+  checkGroup('ax_outputs', 'outputConnectors', OUTPUT_CONNECTORS);
+  const checked = (group: string): string[] =>
+    Array.from(document.querySelectorAll<HTMLInputElement>(`[data-ax-group="${group}"]:checked`)).map(el => el.value);
+  const renderAmpPairs = () => {
+    const channels = Number($('ax_channels').value);
+    const pairs = Math.max(1, Math.floor(channels / 2));
+    const old = Array.from(document.querySelectorAll<HTMLSelectElement>('[data-ax-pair]')).map(el => el.value);
+    $('ax_pairs').innerHTML = `<legend>Channel routing${channels === 1 ? '' : ' per pair'}</legend>` + (channels === 1
+      ? '<p class="hint">A single channel has no routing options.</p>'
+      : Array.from({ length: pairs }, (_, i) => `<label>Channels ${i * 2 + 1}–${i * 2 + 2}<select data-ax-pair="${i}">${AMP_MODES.map(([k, label]) => `<option value="${k}"${old[i] === k ? ' selected' : ''}>${label}</option>`).join('')}</select></label>`).join(''));
+  };
+  renderAmpPairs();
+  $('ax_channels').addEventListener('change', renderAmpPairs);
+  $('ax_dsp').addEventListener('change', () => { $('ax_dspFields').hidden = !$('ax_dsp').checked; });
+  const refreshAmpChoices = (selectKey?: string) => {
+    $('ampKey').innerHTML = options(DATA.amps);
+    $('ampKey').value = selectKey && DATA.amps[selectKey] ? selectKey : (DATA.amps[$('ampKey').value] ? $('ampKey').value : defaults.ampKey);
+    inventoryState = normalizeInventory(readInventoryFromUi(), DATA, allMixers());
+    renderInventoryEditor();
+    $('useInventory').checked = inventoryState.enabled;
+  };
+  const updateAmpDeleteButton = () => { $('ax_delete').hidden = !customAmps[$('ampKey').value]; };
+  $('ax_save').addEventListener('click', () => {
+    const channels = Number($('ax_channels').value);
+    const bad = Array.from(document.querySelectorAll<HTMLInputElement>('#ampForm input[type=number]')).find(el => !el.checkValidity());
+    if (!$('ax_name').value.trim()) return void ($('ax_msg').textContent = 'Give the amplifier a name.');
+    if (bad) return void ($('ax_msg').textContent = `${bad.labels?.[0]?.textContent?.trim() ?? 'Input'}: enter a value from ${bad.min} to ${bad.max}.`);
+    const raw = {
+      name: $('ax_name').value, channels, gain: $('ax_gain').value, w8: $('ax_w8').value, w4: $('ax_w4').value, w2: $('ax_w2').value,
+      pairModes: Array.from(document.querySelectorAll<HTMLSelectElement>('[data-ax-pair]')).map(el => el.value),
+      analogInputs: checked('analogInputs'), analogInputChannels: $('ax_analogCh').value,
+      digitalInputs: checked('digitalInputs'), outputConnectors: checked('outputConnectors'), telemetry: $('ax_telemetry').checked,
+      dsp: { enabled: $('ax_dsp').checked, filters: checked('filters'), eqBands: $('ax_eq').value, fir: $('ax_fir').checked, limiters: checked('limiters'), maxDelayMs: $('ax_delay').value },
+    };
+    const cleaned = cleanAmp(raw);
+    if (!cleaned) return void ($('ax_msg').textContent = 'Check the name and power ratings.');
+    const key = 'ua' + Date.now() + Math.floor(Math.random() * 1000);
+    customAmps[key] = cleaned;
+    DATA.amps[key] = cleaned;
+    const kept = storeAmps(customAmps);
+    refreshAmpChoices(key);
+    $('ampMode').value = 'auto';
+    $('ax_msg').textContent = `${cleaned.name} saved and selected.${kept ? '' : ' This browser would not store it, so it lasts until you close the page.'} Enter how many you own in My equipment.`;
+    update();
+  });
+  $('ax_delete').addEventListener('click', () => {
+    const key = $('ampKey').value;
+    if (!customAmps[key]) return;
+    delete customAmps[key];
+    delete DATA.amps[key];
+    storeAmps(customAmps);
+    refreshAmpChoices(defaults.ampKey);
+    update();
+  });
+
+  // Add-a-speaker builder
+  const describeCabinet = (label: string, box: SpeakerEquipment | SubEquipment): string => {
+    const parts = [`<b>${label}: ${esc(box.name)}</b>`, box.active ? 'powered' : `passive${box.driveMode && box.driveMode !== 'passive' ? `, ${box.driveMode}-amped` : ''}`];
+    if (box.driverConfig) parts.push(esc(box.driverConfig));
+    parts.push(`${box.sens} dB, ${box.watts} W RMS, ${box.ohms} Ω`);
+    if (box.freqLowHz) parts.push(`${box.freqLowHz} Hz to ${box.freqHighHz} Hz`);
+    if (box.maxSpl) parts.push(`max ${box.maxSpl} dB`);
+    if (box.connectors?.length) parts.push(esc(box.connectors.join(', ')));
+    return parts.join(' · ');
+  };
+  $('sx_category').innerHTML = CABINET_CATEGORIES.map(([k, label]) => `<option value="${k}"${k === 'top' ? ' selected' : ''}>${label}</option>`).join('');
+  $('sx_mode').innerHTML = DRIVE_MODES.map(([k, label]) => `<option value="${k}">${label}</option>`).join('');
+  $('sx_pinout').innerHTML = '<option value="">Not specified</option>' + CABINET_PINOUTS.map(v => `<option value="${esc(v)}">${esc(v)}</option>`).join('');
+  $('sx_connectors').innerHTML = CABINET_CONNECTORS.map(v => `<label class="check"><input type="checkbox" data-sx-connector value="${esc(v)}">${esc(v)}</label>`).join('');
+  const renderCabinetBands = () => {
+    const active = $('sx_active').value === 'yes';
+    $('sx_modeRow').hidden = active;
+    const count = active ? 1 : (DRIVE_MODES.find(([k]) => k === $('sx_mode').value)?.[2] ?? 1);
+    const names = count === 3 ? ['LF', 'Mid', 'HF'] : count === 2 ? ['LF', 'HF'] : [active ? 'Rated' : 'Full range'];
+    const old = Array.from(document.querySelectorAll<HTMLInputElement | HTMLSelectElement>('[data-sx-band]')).map(el => el.value);
+    $('sx_bands').innerHTML = '<legend>Electrical specs</legend>' + names.map((name, i) => `<div class="pair"><b>${name} band</b>
+      <label>Nominal impedance<select data-sx-band="ohms-${i}">${IMPEDANCES.map(v => `<option value="${v}"${(old[i * 4] ?? '8') === String(v) ? ' selected' : ''}>${v} Ω</option>`).join('')}</select></label>
+      <label>Continuous / RMS (W)<input data-sx-band="rms-${i}" type="number" min="1" max="20000" step="any" value="${old[i * 4 + 1] ?? 350}"></label>
+      <label>Program / music (W)<input data-sx-band="program-${i}" type="number" min="0" max="40000" step="any" value="${old[i * 4 + 2] ?? 700}"></label>
+      <label>Peak (W)<input data-sx-band="peak-${i}" type="number" min="0" max="80000" step="any" value="${old[i * 4 + 3] ?? 1400}"></label></div>`).join('');
+  };
+  renderCabinetBands();
+  $('sx_active').addEventListener('change', renderCabinetBands);
+  $('sx_mode').addEventListener('change', renderCabinetBands);
+  const updateCabinetDelete = () => { $('sx_delete').hidden = !customCabinets[$('speakerKey').value] && !customCabinets[$('subKey').value]; };
+  $('sx_save').addEventListener('click', () => {
+    const bad = Array.from(document.querySelectorAll<HTMLInputElement>('#speakerForm input[type=number]')).find(el => !el.checkValidity());
+    if (!$('sx_name').value.trim()) return void ($('sx_msg').textContent = 'Give the cabinet a name.');
+    if (bad) return void ($('sx_msg').textContent = `${bad.labels?.[0]?.textContent?.trim() ?? 'Input'}: enter a value from ${bad.min} to ${bad.max}.`);
+    const count = $('sx_active').value === 'yes' ? 1 : (DRIVE_MODES.find(([k]) => k === $('sx_mode').value)?.[2] ?? 1);
+    const raw = {
+      name: $('sx_name').value, category: $('sx_category').value, driverConfig: $('sx_driver').value,
+      active: $('sx_active').value === 'yes', driveMode: $('sx_mode').value,
+      bands: Array.from({ length: count }, (_, i) => ({
+        ohms: ($(`sx_bands`).querySelector(`[data-sx-band="ohms-${i}"]`) as HTMLSelectElement).value,
+        rms: ($(`sx_bands`).querySelector(`[data-sx-band="rms-${i}"]`) as HTMLInputElement).value,
+        program: ($(`sx_bands`).querySelector(`[data-sx-band="program-${i}"]`) as HTMLInputElement).value,
+        peak: ($(`sx_bands`).querySelector(`[data-sx-band="peak-${i}"]`) as HTMLInputElement).value,
+      })),
+      freqLowHz: $('sx_fLow').value, freqHighHz: $('sx_fHigh').value, sens: $('sx_sens').value, maxSpl: $('sx_maxSpl').value,
+      h: $('sx_h').value, verticalDeg: $('sx_v').value, hpfHz: $('sx_hpf').value, lpfHz: $('sx_lpf').value, hfCrossoverHz: $('sx_hf').value,
+      hpfEnabled: $('sx_hpfOn').checked,
+      connectors: Array.from(document.querySelectorAll<HTMLInputElement>('[data-sx-connector]:checked')).map(el => el.value),
+      pinout: $('sx_pinout').value, thruPort: $('sx_thru').checked,
+    };
+    const cleaned = cleanCabinet(raw);
+    if (!cleaned) return void ($('sx_msg').textContent = 'Check the name and the RMS rating.');
+    const key = 'us' + Date.now() + Math.floor(Math.random() * 1000);
+    expandModelOptions();
+    customCabinets[key] = raw;
+    (cleaned.isSub ? DATA.subs : DATA.speakers)[key] = cleaned.box;
+    const kept = storeCabinets(customCabinets);
+    const targetId = cleaned.isSub ? 'subKey' : 'speakerKey';
+    $(cleaned.isSub ? 'subDrive' : 'speakerDrive').value = cleaned.box.active ? 'active' : 'passive';
+    $(targetId).innerHTML = options(cleaned.isSub ? DATA.subs : DATA.speakers);
+    $(targetId).value = key;
+    refreshDriveFilters();
+    $(targetId).value = key;
+    if (!cleaned.isSub) fillGear();
+    inventoryState = normalizeInventory(readInventoryFromUi(), DATA, allMixers());
+    renderInventoryEditor();
+    $('useInventory').checked = inventoryState.enabled;
+    $('sx_msg').textContent = `${cleaned.box.name} saved and selected.${kept ? '' : ' This browser would not store it, so it lasts until you close the page.'} Enter how many you own in My equipment.`;
+    update();
+  });
+  $('sx_delete').addEventListener('click', () => {
+    const key = customCabinets[$('speakerKey').value] ? $('speakerKey').value : $('subKey').value;
+    if (!customCabinets[key]) return;
+    expandModelOptions();
+    delete customCabinets[key]; delete DATA.speakers[key]; delete DATA.subs[key];
+    storeCabinets(customCabinets);
+    $('speakerKey').innerHTML = options(DATA.speakers);
+    $('subKey').innerHTML = options(DATA.subs);
+    $('speakerKey').value = DATA.speakers[$('speakerKey').value] ? $('speakerKey').value : defaults.speakerKey;
+    $('subKey').value = defaults.subKey;
+    refreshDriveFilters();
+    fillGear();
+    inventoryState = normalizeInventory(readInventoryFromUi(), DATA, allMixers());
+    renderInventoryEditor();
+    $('useInventory').checked = inventoryState.enabled;
+    update();
+  });
+
+  // Crossover tab
+  type ProcContext = Parameters<typeof checkProcessing>[1];
+  let procContext: ProcContext = { hasSubs: false, needsDelay: false, mixerHasOutDelay: false };
+  const optionList = (items: ReadonlyArray<readonly [string, string, ...unknown[]]>, selected: string) =>
+    items.map(([k, label]) => `<option value="${esc(k)}"${k === selected ? ' selected' : ''}>${esc(label)}</option>`).join('');
+  const renderProcessingChecks = () => {
+    const found = checkProcessing(processing, procContext);
+    list('procChecks', found.length
+      ? found.map(w => `<span class="tag ${w.level}">${{ bad: 'Fix', warn: 'Check', info: 'Note' }[w.level]}</span> ${esc(w.text)}`)
+      : ['No gaps, mismatched filters or unsafe settings found.']);
+  };
+  const filterFields = (i: number, name: 'hpf' | 'lpf', f: { hz: number; slope: number; type: string }) => `
+    <label>${name.toUpperCase()} (Hz)<input type="number" data-b="${i}" data-f="${name}Hz" min="5" max="40000" step="any" value="${f.hz}"></label>
+    <label>${name.toUpperCase()} slope<select data-b="${i}" data-f="${name}Slope">${SLOPES.map(v => `<option value="${v}"${v === f.slope ? ' selected' : ''}>${v} dB/oct</option>`).join('')}</select></label>
+    <label>${name.toUpperCase()} type<select data-b="${i}" data-f="${name}Type">${FILTER_TYPES.map(v => `<option${v === f.type ? ' selected' : ''}>${v}</option>`).join('')}</select></label>`;
+  function renderProcessing() {
+    $('procType').innerHTML = optionList(PROCESSOR_TYPES, processing.type);
+    $('procIo').innerHTML = optionList(IO_OPTIONS, processing.io);
+    $('procMode').innerHTML = optionList(BAND_MODES, processing.mode);
+    $('procBands').innerHTML = processing.bands.map((b, i) => `<fieldset class="proc-band"><legend>Band ${i + 1}</legend><div class="pair">
+      <label>Assignment<select data-b="${i}" data-f="role">${optionList(BAND_ROLES, b.role)}</select></label>
+      ${filterFields(i, 'hpf', b.hpf)}${filterFields(i, 'lpf', b.lpf)}
+      <label>Output gain / trim (dB)<input type="number" data-b="${i}" data-f="gainDb" min="-15" max="15" step="0.5" value="${b.gainDb}"></label>
+      <label>Delay (ms)<input type="number" data-b="${i}" data-f="delayMs" min="0" max="5000" step="any" value="${b.delayMs}"></label>
+      <label class="check"><input type="checkbox" data-b="${i}" data-f="invert"${b.invert ? ' checked' : ''}>Polarity inverted (180°)</label>
+      <label>Limiter threshold (dBu)<input type="number" data-b="${i}" data-f="threshold" min="-40" max="30" step="any" value="${b.limiter.thresholdDbu}"></label>
+      <label>Attack (ms)<input type="number" data-b="${i}" data-f="attack" min="0" max="1000" step="any" value="${b.limiter.attackMs}"></label>
+      <label>Release (ms)<input type="number" data-b="${i}" data-f="release" min="0" max="5000" step="any" value="${b.limiter.releaseMs}"></label>
+      <label class="check"><input type="checkbox" data-b="${i}" data-f="auto"${b.limiter.auto ? ' checked' : ''}>Auto attack / release</label>
+    </div></fieldset>`).join('');
+  }
+  const readProcessing = () => {
+    // Ignore stale events from band controls that a layout change has just replaced.
+    if (document.querySelectorAll('#procBands .proc-band').length !== processing.bands.length) return;
+    const field = (i: number, f: string) => document.querySelector<HTMLInputElement | HTMLSelectElement>(`#procBands [data-b="${i}"][data-f="${f}"]`)!;
+    const raw = {
+      type: $('procType').value as ProcessorType, io: $('procIo').value, mode: $('procMode').value as BandMode,
+      bands: processing.bands.map((_, i) => ({
+        role: field(i, 'role').value,
+        hpf: { hz: field(i, 'hpfHz').value, slope: field(i, 'hpfSlope').value, type: field(i, 'hpfType').value as FilterType },
+        lpf: { hz: field(i, 'lpfHz').value, slope: field(i, 'lpfSlope').value, type: field(i, 'lpfType').value as FilterType },
+        gainDb: field(i, 'gainDb').value, delayMs: field(i, 'delayMs').value, invert: (field(i, 'invert') as HTMLInputElement).checked,
+        limiter: { thresholdDbu: field(i, 'threshold').value, attackMs: field(i, 'attack').value, releaseMs: field(i, 'release').value, auto: (field(i, 'auto') as HTMLInputElement).checked },
+      })),
+    };
+    processing = cleanProcessing(raw, suggestedCrossover);
+  };
+  renderProcessing();
+  $('procBands').addEventListener('input', () => { readProcessing(); update(); });
+  $('procBands').addEventListener('change', () => { readProcessing(); update(); });
+  ['procType', 'procIo'].forEach(id => $(id).addEventListener('change', () => { readProcessing(); update(); }));
+  $('procMode').addEventListener('change', () => {
+    processing = { ...processing, type: $('procType').value as ProcessorType, io: $('procIo').value, mode: $('procMode').value as BandMode };
+    processing.bands = defaultBands(processing.mode, suggestedCrossover);
+    renderProcessing();
+    update();
+  });
+  $('procReset').addEventListener('click', () => {
+    processing = { ...processing, bands: defaultBands(processing.mode, suggestedCrossover) };
+    renderProcessing();
+    update();
+  });
 
   // Add-a-mixer steps
   let step = 0;
@@ -754,6 +1111,8 @@ export function bootPlanner(): void {
   show('plan');
   $('form').addEventListener('input', e => {
     const target = e.target as HTMLElement | null;
+    const driveEntry = driveSelects.find(entry => entry.drive === target?.id);
+    if (driveEntry) switchDrive(driveEntry);
     if (target?.id === 'speakerKey') fillGear();
     if (target?.id === 'arrayKey') fillArray();
     if (target?.id === 'event') presetInputs();
@@ -761,19 +1120,50 @@ export function bootPlanner(): void {
   });
   $('form').addEventListener('submit', e => e.preventDefault());
   $('bpm').addEventListener('input', update);
-  $('inventoryEditor').addEventListener('input', () => {
+  // Equipment is applied as it is entered: the first stock added switches the
+  // limits on (unless the user switched them off), and any selected model with
+  // no stock is replaced by the best-stocked model the user actually owns.
+  let inventoryManuallyOff = false;
+  const applyStockedModels = () => {
+    const inv = readInventoryFromUi();
+    expandModelOptions();
+    const switchIfEmpty = (id: string, group: 'speakers' | 'arrays' | 'subs' | 'amps' | 'mixers') => {
+      const models = group === 'mixers' ? allMixers() : (dataCollection(group) as unknown as Record<string, { active: boolean }>);
+      const stock = inv[group];
+      const selected = $(id).value;
+      const selectedStock = group === 'speakers' || group === 'arrays' || group === 'subs'
+        ? pooledStock(stock, models as Record<string, { active: boolean }>, selected)
+        : stock[selected] ?? 0;
+      if (selectedStock > 0) return;
+      const best = Object.entries(stock).filter(([key, count]) => count > 0 && models[key]).sort((a, b) => b[1] - a[1])[0];
+      if (best) $(id).value = best[0];
+    };
+    switchIfEmpty('speakerKey', 'speakers');
+    switchIfEmpty('subKey', 'subs');
+    if ($('mains').value === 'array') switchIfEmpty('arrayKey', 'arrays');
+    switchIfEmpty('ampKey', 'amps');
+    switchIfEmpty('mixerKey', 'mixers');
+    refreshDriveFilters();
+    fillGear();
+    if ($('mains').value === 'array') fillArray();
+  };
+  const onInventoryEdit = () => {
+    const inv = readInventoryFromUi();
+    const hasStock = [inv.speakers, inv.arrays, inv.subs, inv.amps, inv.mixers].some(group => Object.values(group).some(count => count > 0)) || inv.monitors > 0;
+    if (hasStock && !inventoryManuallyOff && !$('useInventory').checked) $('useInventory').checked = true;
+    if ($('useInventory').checked) applyStockedModels();
     storeInventory();
     update();
-  });
+  };
+  $('inventoryEditor').addEventListener('input', onInventoryEdit);
   $('useInventory').addEventListener('change', () => {
+    inventoryManuallyOff = !$('useInventory').checked;
+    if ($('useInventory').checked) applyStockedModels();
     storeInventory();
     update();
   });
   $('openInventory').addEventListener('click', () => show('inventory'));
-  $('inventoryEditor').addEventListener('change', () => {
-    storeInventory();
-    update();
-  });
+  $('inventoryEditor').addEventListener('change', onInventoryEdit);
   update();
 
 }

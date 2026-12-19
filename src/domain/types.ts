@@ -2,8 +2,39 @@ export type SpeakerKind = 'main' | 'delay' | 'fill' | 'sub';
 export type WarningLevel = 'bad' | 'warn' | 'info';
 export type InputSource = 'mic' | 'di' | 'stereo' | 'wireless';
 
-export interface SpeakerEquipment {
+export interface CabinetBand {
   name: string;
+  ohms: number;
+  rms: number;
+  program: number;
+  peak: number;
+}
+
+/** Optional detail for a cabinet. Built-in examples leave these out. */
+export interface CabinetSpec {
+  active: boolean;
+  category?: 'sub' | 'top' | 'array' | 'monitor' | 'tweeter';
+  driverConfig?: string;
+  driveMode?: 'passive' | 'bi' | 'tri';
+  bands?: CabinetBand[];
+  freqLowHz?: number;
+  freqHighHz?: number;
+  maxSpl?: number;
+  verticalDeg?: number;
+  hpfHz?: number;
+  lpfHz?: number;
+  hfCrossoverHz?: number;
+  /** A high-pass filter is enabled on the cabinet's channel. */
+  hpfEnabled?: boolean;
+  connectors?: string[];
+  pinout?: string;
+  thruPort?: boolean;
+}
+
+export interface SpeakerEquipment extends Partial<CabinetSpec> {
+  name: string;
+  /** Driver diameter in inches; used to pair powered and passive versions. */
+  size?: number;
   sens: number;
   watts: number;
   ohms: number;
@@ -11,8 +42,9 @@ export interface SpeakerEquipment {
   active: boolean;
 }
 
-export interface SubEquipment {
+export interface SubEquipment extends Partial<CabinetSpec> {
   name: string;
+  size?: number;
   sens: number;
   watts: number;
   ohms: number;
@@ -25,11 +57,34 @@ export interface ArrayEquipment extends SpeakerEquipment {
   weight: number;
 }
 
+export interface AmpDsp {
+  enabled: true;
+  filters: string[];
+  eqBands: number;
+  fir: boolean;
+  limiters: string[];
+  maxDelayMs: number;
+}
+
 export interface Amplifier {
   name: string;
+  /** Watts per channel into 8 and 4 ohms (stereo). */
   w8: number;
   w4: number;
   gain: number;
+  /** Optional watts per channel into 2 ohms. */
+  w2?: number;
+  /** Physical channels: 1, 2, 4 or 8. Defaults to 2. */
+  channels?: number;
+  mode?: 'stereo' | 'bridge' | 'parallel';
+  /** Mode of each channel pair. Falls back to `mode`. */
+  pairModes?: Array<'stereo' | 'bridge' | 'parallel'>;
+  dsp?: AmpDsp;
+  analogInputs?: string[];
+  analogInputChannels?: number;
+  digitalInputs?: string[];
+  outputConnectors?: string[];
+  telemetry?: boolean;
 }
 
 export interface Mixer {
@@ -51,6 +106,15 @@ export interface Mixer {
   usb: boolean;
   stagebox: boolean;
   latency: number;
+  /** Optional detail added in the mixer wizard. */
+  consoleType?: 'digital' | 'analog' | 'rackmount';
+  mainOutputs?: 'stereo' | 'lcr' | 'mono';
+  outXlr?: boolean;
+  outTrs?: boolean;
+  outAes3?: boolean;
+  outDante?: boolean;
+  stageboxChannels?: number;
+  stageboxRunM?: number;
 }
 
 export interface ChannelPreset {
@@ -115,6 +179,11 @@ export interface PlanInput {
   mixer: Mixer;
   array: ArraySetup | null;
   speakerOverrides?: Record<string, { x: number; y: number }>;
+  /** Cabinets linked in parallel on one amp channel (1 = one per channel). */
+  topsPerChannel?: number;
+  subsPerChannel?: number;
+  /** Amplifier units to deploy. 0 or undefined means work it out automatically. */
+  ampCount?: number;
   /** Physical monitor cabinets requested; defaults to one per monitor mix. */
   monitorCabinets?: number;
   /** Optional physical stock limit supplied by the inventory-aware planner. */

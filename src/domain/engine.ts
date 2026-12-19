@@ -1,4 +1,6 @@
 import * as LineArray from './array';
+import { ampPowerAt, ampUnitsNeeded, channelsPerUnit } from './amps';
+import { checkLoads, linkedLoad, outputsForCabinets } from './speakers';
 import type { PlanInput, SoundData, SpeakerPlacement, PlanWarning } from './types';
 
 const round = (value: number, places = 1): number => Math.round(value * 10 ** places) / 10 ** places;
@@ -42,10 +44,12 @@ function plan(input: PlanInput, data: SoundData) {
     const ear = input.seated ? 1.2 : 1.6;
 
     const peak = event.target + event.headroom;
-    const ampWatts = (a: { ohms: number }) => (a.ohms <= 4 ? amp.w4 : amp.w8);
+    const ampWatts = (a: { ohms: number }) => ampPowerAt(amp, a.ohms);
     // Short peaks: a speaker takes about twice its continuous rating (program power),
     // limited by what the amp can deliver. Limiters below still use the continuous rating.
-    const usable = (s: { active: boolean; watts: number; ohms: number }) => (s.active ? s.watts * 2 : Math.min(s.watts * 2, ampWatts(s)));
+    const topsPer = Math.max(1, Math.floor(input.topsPerChannel ?? 1));
+    const subsPer = Math.max(1, Math.floor(input.subsPerChannel ?? 1));
+    const usable = (s: { active: boolean; watts: number; ohms: number }) => (s.active ? s.watts * 2 : Math.min(s.watts * 2, ampPowerAt(amp, linkedLoad(s.ohms, topsPer)) / topsPer));
     const topW = usable(speaker);
 
     // Mains: left and right, just in front of the stage.
@@ -63,7 +67,7 @@ function plan(input: PlanInput, data: SoundData) {
       perCh = array.box.active ? 1 : array.perChannel;
       groups = Math.ceil(array.n / perCh);
       const load = array.box.ohms / perCh;
-      boxW = array.box.active ? array.box.watts * 2 : Math.min(array.box.watts * 2, (load <= 4 ? amp.w4 : amp.w8) / perCh);
+      boxW = array.box.active ? array.box.watts * 2 : Math.min(array.box.watts * 2, ampPowerAt(amp, load) / perCh);
       if (!array.box.active && load < 4) warn('bad', `${perCh} boxes of ${array.box.ohms} Ω in parallel is ${round(load)} Ω. Put fewer boxes on each amp channel.`);
       // Two arrays add about 3 dB.
       mainThrow = LA.throwFor(array.box, array.n, boxW, peak - 3, c);
@@ -149,7 +153,7 @@ function plan(input: PlanInput, data: SoundData) {
       // Smallest box count that reaches the back without delays.
       let suggest = null;
       for (let k = 4; k <= 16 && !suggest; k++) {
-        const g = Math.min(box.watts * 2, (box.active ? box.watts * 2 : (box.ohms / perCh <= 4 ? amp.w4 : amp.w8) / perCh));
+        const g = Math.min(box.watts * 2, (box.active ? box.watts * 2 : ampPowerAt(amp, box.ohms / perCh) / perCh));
         if (LA.throwFor(box, k, g, peak - 3, c) >= farthest) suggest = k;
       }
       const distances = [...new Set([near, d / 4, d / 2, d * 0.75, d].map(v => Math.round(v)))].filter(v => v > 0);
@@ -234,16 +238,24 @@ function plan(input: PlanInput, data: SoundData) {
     if (monitorCabinets > 0 && monitors === 0) warn('warn', 'Stage monitor cabinets are listed, but no monitor mixes are configured to feed them.');
 
     // Amplifier channels: one speaker per channel keeps loads and settings simple.
-    const passive = speakers.filter(s => !s.array && (s.type === 'sub' ? !sub.active : !speaker.active));
-    const ampChannels = passive.length + (array && !array.box.active ? groups * 2 : 0);
-    const amps = Math.ceil(ampChannels / 2);
+    const passiveTops = speakers.filter(s => !s.array && s.type !== 'sub').length;
+    const passiveSubs = speakers.filter(s => s.type === 'sub').length;
+    const ampChannels = outputsForCabinets(passiveTops, speaker, topsPer) + outputsForCabinets(passiveSubs, sub, subsPer)
+      + (array && !array.box.active ? groups * 2 : 0);
+    const amps = ampUnitsNeeded(ampChannels, amp, input.ampCount ?? 0);
+    if ((input.ampCount ?? 0) > 0 && amps * channelsPerUnit(amp) < ampChannels) {
+      warn('bad', `${amps} ${amp.name} unit(s) provide ${amps * channelsPerUnit(amp)} speaker output(s), but ${ampChannels} are needed. Add amplifiers or choose a unit with more channels.`);
+    }
     if (speakers.some(s => s.type === 'fill')) warn('info', 'A front fill (FF) covers the gap in the front centre between the mains.');
     if (cardioid) warn('info', 'Cardioid subs need a processor channel for the rear cabinets. Check by ear or meter behind the stage that the bass drops when the rear ones are on.');
-    if (!speaker.active && ampWatts(speaker) < speaker.watts * 0.8) warn('warn', 'The amp is small for these tops. A clipping amp can damage speakers, so keep the clip light off.');
+    checkLoads(amp, [
+      { label: 'Tops', box: speaker, perChannel: topsPer },
+      ...(subCount ? [{ label: 'Subs', box: sub, perChannel: subsPer }] : []),
+    ]).forEach(w => warn(w.level, w.text));
 
     // Mains power: music averages well below peak, so assume 1/4 of rated output.
     const rated = speakers.reduce((sum, s) => {
-      if (s.array && array) return sum + (array.box.active ? array.n * array.box.watts : groups * (array.box.ohms / perCh <= 4 ? amp.w4 : amp.w8));
+      if (s.array && array) return sum + (array.box.active ? array.n * array.box.watts : groups * ampPowerAt(amp, array.box.ohms / perCh));
       const box = s.type === 'sub' ? sub : speaker;
       return sum + (box.active ? box.watts : ampWatts(box));
     }, 0);

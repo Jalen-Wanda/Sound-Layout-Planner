@@ -530,16 +530,30 @@ export function VenueScene({ onReady }: VenueSceneProps) {
     };
     const clock = new THREE.Clock();
 
+    let lastFrameKey = '';
+    const frameCamera = (input: PlanInput) => {
+      const maxDimension = Math.max(input.width, input.depth);
+      camera.position.set(maxDimension * 0.9, maxDimension * 0.82, maxDimension * 1.08);
+      controls.target.set(0, Math.max(1.2, input.height * 0.12), input.depth * 0.47);
+      controls.update();
+    };
+    const handleResetView = () => {
+      if (currentUpdate) frameCamera(currentUpdate.input);
+    };
     const handleUpdate = (event: Event) => {
       const update = (event as CustomEvent<SceneUpdate>).detail;
       if (!update?.input || !update?.result) return;
       currentUpdate = update;
       buildVenue(model, update.input, update.result, animated);
       model.traverse(object => { if (object.userData.coverage) object.visible = showCoverage; });
-      const maxDimension = Math.max(update.input.width, update.input.depth);
-      camera.position.set(maxDimension * 0.9, maxDimension * 0.82, maxDimension * 1.08);
-      controls.target.set(0, Math.max(1.2, update.input.height * 0.12), update.input.depth * 0.47);
-      controls.update();
+      // Reframe only on first load, when the venue footprint changes, or when the
+      // user presses "Reset view". Ordinary edits (moving a speaker, adding gear,
+      // changing a count) must keep the user's current orbit and zoom.
+      const frameKey = `${update.input.width}x${update.input.depth}x${update.input.height}`;
+      if (!hasModel || frameKey !== lastFrameKey) {
+        frameCamera(update.input);
+        lastFrameKey = frameKey;
+      }
       hasModel = true;
     };
     const handleCoverage = (event: Event) => {
@@ -550,6 +564,7 @@ export function VenueScene({ onReady }: VenueSceneProps) {
     };
     window.addEventListener('soundplan:scene-update', handleUpdate);
     window.addEventListener('soundplan:coverage', handleCoverage);
+    window.addEventListener('soundplan:reset-view', handleResetView);
     renderer.domElement.style.cursor = 'grab';
     renderer.domElement.style.touchAction = 'none';
     renderer.domElement.addEventListener('pointerdown', handlePointerDown, true);
@@ -572,7 +587,7 @@ export function VenueScene({ onReady }: VenueSceneProps) {
       const elapsed = clock.getElapsedTime();
       if (!reduceMotion) {
         animated.forEach((item) => {
-          item.group.position.y = item.baseY + Math.sin(elapsed * 1.4 + item.phase) * 0.045;
+          item.group.position.y = item.baseY;
           if (item.ring) {
             const pulse = 0.9 + (Math.sin(elapsed * 2.1 + item.phase) + 1) * 0.11;
             item.ring.scale.setScalar(pulse);
@@ -607,6 +622,7 @@ export function VenueScene({ onReady }: VenueSceneProps) {
       resizeObserver.disconnect();
       window.removeEventListener('soundplan:scene-update', handleUpdate);
       window.removeEventListener('soundplan:coverage', handleCoverage);
+      window.removeEventListener('soundplan:reset-view', handleResetView);
       renderer.domElement.removeEventListener('pointerdown', handlePointerDown, true);
       renderer.domElement.removeEventListener('pointermove', handlePointerMove);
       renderer.domElement.removeEventListener('pointerup', finishSpeakerDrag, true);

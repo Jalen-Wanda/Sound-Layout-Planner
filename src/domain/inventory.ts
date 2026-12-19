@@ -1,4 +1,6 @@
 import { Engine } from './engine';
+import { ampPowerAt, ampUnitsNeeded, channelsPerUnit } from './amps';
+import { outputsForCabinets } from './speakers';
 import type { PlanResult } from './engine';
 import type { PlanInput, PlanWarning, SoundData, SpeakerPlacement } from './types';
 
@@ -87,6 +89,25 @@ export function normalizeInventory(
     mixers: cleanGroup(source.mixers, Object.keys(mixers)),
     monitors: clampCount(source.monitors),
   };
+}
+
+/**
+ * Stock that can stand in for the selected model. Cabinets of the same drive
+ * type (passive or powered) are interchangeable for planning, so two 12" and
+ * two 15" passive tops count as four passive tops. The plan is still
+ * calculated from the selected model's specifications.
+ */
+export function pooledStock(
+  counts: Record<string, number>,
+  models: Record<string, { active: boolean }>,
+  selectedKey: string,
+): number {
+  const selected = models[selectedKey];
+  if (!selected) return clampCount(counts[selectedKey]);
+  return Object.entries(models).reduce(
+    (total, [key, model]) => (model.active === selected.active ? total + clampCount(counts[key]) : total),
+    0,
+  );
 }
 
 function chooseTopPlacements(
@@ -199,9 +220,9 @@ export function applyInventory(
   const selectedAmp = data.amps[selection.amp];
   const selectedMixer = selection.mixer;
 
-  const availableTops = clampCount(inventory.speakers[selection.speaker]);
-  const availableArrayBoxes = clampCount(inventory.arrays[selection.array]);
-  const availableSubs = clampCount(inventory.subs[selection.sub]);
+  const availableTops = pooledStock(inventory.speakers, data.speakers, selection.speaker);
+  const availableArrayBoxes = pooledStock(inventory.arrays, data.arrays, selection.array);
+  const availableSubs = pooledStock(inventory.subs, data.subs, selection.sub);
   const availableMonitors = clampCount(inventory.monitors);
   const availableAmps = clampCount(inventory.amps[selection.amp]);
   const availableMixers = clampCount(inventory.mixers[selectedMixer]);
@@ -262,13 +283,14 @@ export function applyInventory(
       ? (arrayForActual.box.active ? 1 : Math.max(1, arrayForActual.perChannel))
       : 1;
     const arrayGroupsPerSide = arrayForActual ? Math.ceil(arrayForActual.n / perChannel) : 0;
-    const passiveSpeakers = physicalSpeakers.filter((speaker) =>
-      !speaker.array && (speaker.type === 'sub' ? !input.sub.active : !input.speaker.active),
-    );
+    const topCount = physicalSpeakers.filter((speaker) => !speaker.array && speaker.type !== 'sub').length;
+    const subCount = physicalSpeakers.filter((speaker) => speaker.type === 'sub').length;
     const arrayAmpChannels = arrayForActual && !arrayForActual.box.active ? arrayGroupsPerSide * 2 : 0;
-    const ampChannels = passiveSpeakers.length + arrayAmpChannels;
-    const amps = Math.ceil(ampChannels / 2);
-    const ampWatts = (ohms: number) => (ohms <= 4 ? input.amp.w4 : input.amp.w8);
+    const ampChannels = outputsForCabinets(topCount, input.speaker, input.topsPerChannel ?? 1)
+      + outputsForCabinets(subCount, input.sub, input.subsPerChannel ?? 1) + arrayAmpChannels;
+    const amps = ampUnitsNeeded(ampChannels, input.amp, input.ampCount ?? 0);
+    const ampOutputShort = (input.ampCount ?? 0) > 0 && amps * channelsPerUnit(input.amp) < ampChannels;
+    const ampWatts = (ohms: number) => ampPowerAt(input.amp, ohms);
     const arrayRated = arrayForActual
       ? (arrayForActual.box.active
         ? 2 * arrayForActual.n * arrayForActual.box.watts
@@ -316,6 +338,9 @@ export function applyInventory(
     }
     if (amps > availableAmps) {
       addShortage(`${amps} amplifier(s) are needed for the allocated passive system, but only ${availableAmps} ${selectedAmp?.name ?? 'amplifier'} unit(s) are listed.`);
+    }
+    if (ampOutputShort) {
+      addShortage(`${amps} amplifier unit(s) give ${amps * channelsPerUnit(input.amp)} speaker output(s), but ${ampChannels} are needed.`);
     }
     if (availableMixers < 1) {
       addShortage(`no ${selectedMixer || 'selected'} mixing console is listed in inventory.`);

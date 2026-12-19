@@ -41,6 +41,12 @@ export const MIXER_WIZARD_STEPS: MixerWizardStep[] = [
         type: 'select',
         options: [['each', 'Switch per channel'], ['global', 'One switch for all'], ['none', 'None']],
       },
+      {
+        key: 'consoleType',
+        label: 'Console type',
+        type: 'select',
+        options: [['digital', 'Digital'], ['analog', 'Analog'], ['rackmount', 'Rackmount / stagebox mixer']],
+      },
     ],
   },
   {
@@ -52,6 +58,16 @@ export const MIXER_WIZARD_STEPS: MixerWizardStep[] = [
       num('dca', 'DCA / VCA groups', 0, 32),
       yes('outDelay', 'Delay on outputs'),
       yes('outEq', 'Graphic or parametric EQ on outputs'),
+      {
+        key: 'mainOutputs',
+        label: 'Main outputs',
+        type: 'select',
+        options: [['stereo', 'Stereo (L/R)'], ['lcr', 'LCR (left / centre / right)'], ['mono', 'Mono']],
+      },
+      yes('outXlr', 'XLR outputs'),
+      yes('outTrs', '1/4" TRS outputs'),
+      yes('outAes3', 'AES3 digital outputs'),
+      yes('outDante', 'Dante / network outputs'),
     ],
   },
   {
@@ -77,6 +93,8 @@ export const MIXER_WIZARD_STEPS: MixerWizardStep[] = [
       yes('remote', 'Tablet remote control'),
       yes('usb', 'USB recording / playback'),
       yes('stagebox', 'Digital stagebox'),
+      num('stageboxChannels', 'Stagebox channels (if any)', 0, 128),
+      { key: 'stageboxRunM', label: 'Stagebox cable run (m, Cat5e or fibre)', type: 'number', value: 0, max: 300, step: 1 },
       { key: 'latency', label: 'Latency (ms)', type: 'number', value: 1, max: 20, step: 0.1 },
     ],
   },
@@ -163,6 +181,13 @@ export function mixerCapabilities(mixer: Mixer, result: PlanResult): MixerCapabi
   }
   if (wantsGate) output.push(row('Gates on drums', mixer.gate, 'Mic closer and mute unused drum mics, or insert an outboard gate.'));
   if (wantsComp) output.push(row('Compression on vocals, bass, drums', mixer.comp, 'Insert outboard compressors on the lead vocal and bass first.'));
+  if (mixer.stagebox && mixer.stageboxChannels) {
+    output.push(row(`${result.channelsUsed} inputs through the ${mixer.stageboxChannels}-channel stagebox`, result.channelsUsed <= mixer.stageboxChannels, 'Add a second stagebox or reduce the input list.'));
+  }
+  if (result.zones.length > 1 || result.needsDelay) {
+    const feeds = [mixer.outXlr && 'XLR', mixer.outTrs && '1/4" TRS', mixer.outAes3 && 'AES3', mixer.outDante && 'Dante'].filter(Boolean);
+    output.push(row('Speaker-system output connectors listed', mixer.outXlr === undefined || feeds.length > 0, 'Check the mixer manual for its output connector types.'));
+  }
   output.push(row('Reverb and delay effects', mixer.fx > 0, 'Use an outboard effects unit on an aux send.'));
   output.push(row('Scenes for changeovers', mixer.scenes, 'Photograph the desk after sound check and mark faders with tape.'));
   output.push(row('Mixing from a tablet', mixer.remote, 'Keep the desk in the audience area and walk the room between songs.'));
