@@ -79,44 +79,66 @@ function createCoverage(
   speaker: SpeakerPlacement,
   input: PlanInput,
   color: THREE.ColorRepresentation,
-): THREE.Mesh | null {
+): THREE.Group | null {
   if (speaker.type === 'sub') return null;
   const aimX = speaker.aimX ?? speaker.x;
   const aimY = speaker.aimY ?? speaker.y + input.depth * 0.45;
   const baseAngle = Math.atan2(aimY - speaker.y, aimX - speaker.x);
   const halfAngle = ((input.array?.box.h ?? input.speaker.h) / 2) * (Math.PI / 180);
   const radius = Math.min(input.depth * 1.15, Math.max(4, Math.hypot(aimX - speaker.x, aimY - speaker.y) * 1.32));
-  const segments = 32;
-  const vertices: number[] = [];
-  const indices: number[] = [];
+  const segments = 40;
   const originX = speaker.x - input.width / 2;
   const originZ = speaker.y;
+  const lift = 0.17;
 
-  vertices.push(originX, 0.13, originZ);
+  // A pie slice of the given radius, flat just above the floor.
+  const slice = (sliceRadius: number, opacity: number, order: number): THREE.Mesh => {
+    const vertices: number[] = [originX, lift, originZ];
+    const indices: number[] = [];
+    for (let step = 0; step <= segments; step += 1) {
+      const angle = baseAngle - halfAngle + (2 * halfAngle * step) / segments;
+      vertices.push(originX + Math.cos(angle) * sliceRadius, lift, originZ + Math.sin(angle) * sliceRadius);
+    }
+    for (let step = 1; step <= segments; step += 1) indices.push(0, step, step + 1);
+    const geometry = new THREE.BufferGeometry();
+    geometry.setAttribute('position', new THREE.Float32BufferAttribute(vertices, 3));
+    geometry.setIndex(indices);
+    geometry.computeVertexNormals();
+    const mesh = new THREE.Mesh(
+      geometry,
+      new THREE.MeshBasicMaterial({
+        color,
+        transparent: true,
+        opacity,
+        side: THREE.DoubleSide,
+        depthWrite: false,
+        polygonOffset: true,
+        polygonOffsetFactor: -order,
+        polygonOffsetUnits: -order,
+      }),
+    );
+    mesh.renderOrder = order;
+    return mesh;
+  };
+
+  // Outer fill plus a brighter core near the speaker, where the sound is strongest.
+  const group = new THREE.Group();
+  group.add(slice(radius, 0.34, 2), slice(radius * 0.55, 0.22, 3));
+
+  // A solid outline makes the edge of the coverage readable from any angle.
+  const outline: THREE.Vector3[] = [new THREE.Vector3(originX, lift + 0.01, originZ)];
   for (let step = 0; step <= segments; step += 1) {
     const angle = baseAngle - halfAngle + (2 * halfAngle * step) / segments;
-    vertices.push(originX + Math.cos(angle) * radius, 0.13, originZ + Math.sin(angle) * radius);
+    outline.push(new THREE.Vector3(originX + Math.cos(angle) * radius, lift + 0.01, originZ + Math.sin(angle) * radius));
   }
-  for (let step = 1; step <= segments; step += 1) {
-    indices.push(0, step, step + 1);
-  }
-
-  const geometry = new THREE.BufferGeometry();
-  geometry.setAttribute('position', new THREE.Float32BufferAttribute(vertices, 3));
-  geometry.setIndex(indices);
-  geometry.computeVertexNormals();
-  const shade = new THREE.Mesh(
-    geometry,
-    new THREE.MeshBasicMaterial({
-      color,
-      transparent: true,
-      opacity: 0.16,
-      side: THREE.DoubleSide,
-      depthWrite: false,
-    }),
+  const edge = new THREE.LineLoop(
+    new THREE.BufferGeometry().setFromPoints(outline),
+    new THREE.LineBasicMaterial({ color, transparent: true, opacity: 0.95, depthWrite: false }),
   );
-  shade.userData.coverage = true;
-  return shade;
+  edge.renderOrder = 4;
+  group.add(edge);
+  group.userData.coverage = true;
+  return group;
 }
 
 function createSpeaker(
@@ -309,7 +331,7 @@ function buildVenue(
     const shade = createCoverage(
       speaker,
       input,
-      speaker.type === 'delay' ? PALETTE.violet : speaker.type === 'fill' ? PALETTE.sage : PALETTE.brass,
+      speaker.type === 'delay' ? '#a24cf0' : speaker.type === 'fill' ? '#12b886' : '#1479ff',
     );
     if (shade) target.add(shade);
   });
